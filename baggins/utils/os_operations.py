@@ -28,6 +28,6 @@ def clean_up():
     Delete any user defined temporary directories, if created.
     """
     for d in TMPDIRs.register:
-        # delete directory
-        shutil.rmtree(d)
+        # delete directory (may already have been removed)
+        shutil.rmtree(d, ignore_errors=True)
         _logger.warning(f"Deleted temporary directory {d}")

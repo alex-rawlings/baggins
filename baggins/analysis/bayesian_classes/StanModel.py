@@ -839,8 +839,9 @@ class _StanModel(ABC):
             self._sample_diagnosis = self._fit.diagnose()
             return self._fit
         else:
-            if sample_kwargs is None:
-                sample_kwargs = {}
+            # copy: callers pass a shared mutable default ({}) that the
+            # setdefault() calls below would otherwise modify
+            sample_kwargs = {} if sample_kwargs is None else dict(sample_kwargs)
             sample_kwargs.setdefault("chains", 4)
             sample_kwargs.setdefault("iter_sampling", 2000)
             sample_kwargs.setdefault("show_progress", True)
@@ -1205,7 +1206,8 @@ class _StanModel(ABC):
         """
         if levels is None:
             levels = copy(self._default_hdi_levels)
-        levels.sort()
+        # sorted copy, so a caller's list is not modified
+        levels = sorted(levels)
         # show divergences on plots where no dimension combination has
         # occurred: combining dimensions changes the length of boolean mask
         # "diverging_mask" in arviz --> index mismatch error
@@ -1371,7 +1373,8 @@ class _StanModel(ABC):
         num_vars = len(var_names)
         if levels is None:
             levels = copy(self._default_hdi_levels)
-        levels.sort()
+        # sorted copy, so a caller's list is not modified
+        levels = sorted(levels)
         fig, ax = plt.subplots(num_vars, 1, sharex="all", figsize=figsize)
         ax[-1].set_xlabel(xlabel)
         # loop through variables
@@ -1661,8 +1664,10 @@ class HierarchicalModel_1D(_StanModel):
         """
         if levels is None:
             levels = self._default_hdi_levels
-        quantiles = [0.5 - lev / 200 for lev in levels]
-        quantiles.extend([0.5 + lev / 200 for lev in levels])
+        # levels are fractions (e.g. 0.8), not percentages: lev/200 collapsed
+        # every interval onto the median
+        quantiles = [0.5 - lev / 2 for lev in levels]
+        quantiles.extend([0.5 + lev / 2 for lev in levels])
         quantiles.sort()
         if ax is None:
             fig, ax = plt.subplots(1, 1, squeeze=False)
@@ -1704,6 +1709,8 @@ class HierarchicalModel_1D(_StanModel):
                     fmt=".",
                     label=("Sims." if i == ncols - 1 else ""),
                 )
+        # callers use the returned axis
+        return ax
 
     def plot_predictive(
         self,
@@ -1854,8 +1861,8 @@ class HierarchicalModel_2D(_StanModel):
         pc : arviz.PlotCollection
             plotting collection
         """
-        kwargs.setdefault("ci_prob", self._default_hdi_levels)
-        kwargs["ci_prob"].sort()
+        # sorted copy, so neither the caller's list nor the defaults change
+        kwargs["ci_prob"] = sorted(kwargs.get("ci_prob", self._default_hdi_levels))
         kwargs.setdefault("stats", {"credible_interval": {"skipna": True}})
         kwargs.setdefault("smooth", False)
         kwargs.setdefault("xlabeller", self._x_labeller)
@@ -2086,7 +2093,8 @@ class FactorModel_2D(_StanModel):
     ):
         if levels is None:
             levels = copy(self._default_hdi_levels)
-        levels.sort()
+        # sorted copy, so a caller's list is not modified
+        levels = sorted(levels)
         if ax is None:
             fig, ax = plt.subplots(self.num_groups, 1, sharex="all", sharey="all")
         else:
@@ -2103,12 +2111,13 @@ class FactorModel_2D(_StanModel):
             _ys = ys[:, mask]
             for lev in levels:
                 _logger.debug(f"Fitting level {lev}")
-                label = f"{lev}% HDI" if i == 0 else ""
+                # levels are fractions, not percentages
+                label = f"{lev*100:.0f}% HDI" if i == 0 else ""
                 # TODO will this indexing work for GQ values in posterior pred?
                 plot_hdi(
                     self.stan_data[xmodel][..., mask],
                     _ys,
-                    hdi_prob=lev / 100,
+                    hdi_prob=lev,
                     ax=ax[i],
                     plot_kwargs={"c": self.hdi_col_mapper.get_colour(lev)},
                     fill_kwargs={

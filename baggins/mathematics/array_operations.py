@@ -258,23 +258,16 @@ def assert_all_unique(a, axis=None):
     bool
         True if all elements in a are unique
     """
-    seen = set()
     if axis is None:
+        seen = set()
         return not any(i in seen or seen.add(i) for i in a)
-    else:
-        if axis == -1:
-            axis = len(a.shape) - 1
-        if axis == 0:
-            for j in range(a.shape[axis]):
-                res = not any(i in seen or seen.add(i) for i in a[j, :])
-                if not res:
-                    break
-        else:
-            for j in range(a.shape[axis]):
-                res = not any(i in seen or seen.add(i) for i in a[:, j])
-                if not res:
-                    break
-        return res
+    a = np.asarray(a)
+    if axis == -1:
+        axis = a.ndim - 1
+    # check uniqueness within each row (axis=0) or column (axis=1); the seen
+    # set was previously shared between slices
+    slices = a if axis == 0 else a.T
+    return all(len(np.unique(row)) == len(row) for row in slices)
 
 
 def get_pixel_value_in_image(x, y, im):
@@ -300,9 +293,14 @@ def get_pixel_value_in_image(x, y, im):
         column index
     """
     xmin, xmax, ymin, ymax = im.get_extent()
-    nr, nc = im.get_array().shape
-    col = np.clip(((x - xmin) / (xmax - xmin) * nc).astype(int), 0, nc - 1)
-    row = np.clip(((y - ymin) / (ymax - ymin) * nr).astype(int), 0, nr - 1)
+    nr, nc = im.get_array().shape[:2]
+    x = np.asarray(x)
+    y = np.asarray(y)
+    col = np.clip(np.floor((x - xmin) / (xmax - xmin) * nc).astype(int), 0, nc - 1)
+    row = np.clip(np.floor((y - ymin) / (ymax - ymin) * nr).astype(int), 0, nr - 1)
+    if im.origin == "upper":
+        # row 0 is drawn at the top edge (extent "top" value)
+        row = nr - 1 - row
     return im.get_array()[row, col], row, col
 
 

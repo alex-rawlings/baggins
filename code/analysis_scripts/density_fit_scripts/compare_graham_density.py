@@ -148,9 +148,9 @@ bgs.plotting.savefig(
 if args.cvar == "rperi":
     # compare latent parameter distributions to observations
     fig, ax = plt.subplots(1, 3)
-    sersic_n = bgs.literature.LiteratureTables("sahu_2020")
-    sersic_n.scatter("logM*_sph", "n_maj", ax=ax[0])
-    sersic_n.scatter("logM*_sph", "Re_maj_kpc", ax=ax[1])
+    sersic_n = bgs.literature.LiteratureTables.load_sahu_2020_data()
+    sersic_n.scatter("log_M*_sph", "n_maj", ax=ax[0])
+    sersic_n.scatter("log_M*_sph", "Re_maj_kpc", ax=ax[1])
     errbar_kwargs = {"fmt": "o", "ls": "", "elinewidth": 1}
     for i, (m, rp) in enumerate(zip(models, colour_var)):
         n = m.sample_generated_quantity("n_posterior")

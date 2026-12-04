@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 from matplotlib import colors
+from matplotlib.path import Path
 import itertools
 from baggins.env_config import _cmlogger
 
@@ -67,7 +68,7 @@ def draw_sizebar(
         "kilo2base": 1e3,
         "mega2base": 1e6,
     }
-    label = f"$\mathrm{{{length*factors[unitconvert]:{fmt}}\,{units}}}$"
+    label = rf"$\mathrm{{{length*factors[unitconvert]:{fmt}}\,{units}}}$"
     if "loc" not in kwargs:
         loc = kwargs.pop("location", "lower right")
     kwargs.setdefault("loc", loc)
@@ -348,8 +349,9 @@ def create_odd_number_subplots(nrow, ncol, fkwargs={}, gskwargs={}):
     """
     fig = plt.figure(**fkwargs)
     ax = []
-    if "top" not in gskwargs:
-        gskwargs["top"] = 0.95
+    # copy, so neither the shared default nor the caller's dict is modified
+    gskwargs = dict(gskwargs)
+    gskwargs.setdefault("top", 0.95)
     gs = GridSpec(nrow, 2 * ncol, figure=fig, **gskwargs)
     # "normal" rows
     for j in range(nrow - 1):
@@ -477,11 +479,25 @@ def extract_contours_from_plot(p):
     """
     x = []
     y = []
-    for i, collection in enumerate(p.collections):
-        for path in collection.get_paths():
-            v = path.vertices
-            x.append(v[:, 0])
-            y.append(v[:, 1])
+    if not hasattr(p, "get_paths"):
+        # matplotlib < 3.8: one collection per level, one path per segment
+        paths = [path for c in p.collections for path in c.get_paths()]
+        segments = [path.vertices for path in paths]
+    else:
+        # matplotlib >= 3.8 (`collections` removed in 3.10): one path per
+        # level, with separate segments starting at MOVETO codes
+        segments = []
+        for path in p.get_paths():
+            if len(path.vertices) == 0:
+                continue
+            if path.codes is None:
+                segments.append(path.vertices)
+            else:
+                starts = np.flatnonzero(path.codes == Path.MOVETO)
+                segments.extend(np.split(path.vertices, starts[1:]))
+    for v in segments:
+        x.append(v[:, 0])
+        y.append(v[:, 1])
     return x, y
 
 

@@ -2,8 +2,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from scipy.interpolate import griddata
 from scipy.signal import savgol_filter
-import arviz as az
-import xarray as xr
 from baggins.env_config import _cmlogger
 
 __all__ = ["plot_hdi", "get_all_axes_from_plot_collection"]
@@ -51,7 +49,7 @@ def plot_hdi(
     x : array-like
         Values to plot.
     y : array-like, optional
-        Values from which to compute the HDI. Assumed shape ``(chain, draw, \*shape)``.
+        Values from which to compute the HDI. Assumed shape ``(chain, draw, *shape)``.
         Only optional if ``hdi_data`` is present.
     hdi_data : array_like, optional
         Precomputed HDI values to use. Assumed shape is ``(*x.shape, 2)``.
@@ -93,6 +91,10 @@ def plot_hdi(
     ax : matplotlib.axes.Axes
         plotting axes
     """
+    # deferred: arviz/xarray are slow to import and only needed here
+    import arviz as az
+    import xarray as xr
+
     if hdi_kwargs is None:
         hdi_kwargs = {}
 

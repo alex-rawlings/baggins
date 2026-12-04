@@ -22,12 +22,11 @@ class HDF5Base:
             float,
             str,
             bytes,
-            np.int64,
-            np.float32,
-            np.float64,
+            np.integer,
+            np.floating,
             np.ndarray,
             pygad.UnitArr,
-            np.bool8,
+            np.bool_,  # np.bool8 was removed in NumPy 2
             list,
             tuple,
         )
@@ -172,8 +171,9 @@ class HDF5Base:
             attribute names to add to group
         """
         # attributes defined with the @property method are not in __dict__,
-        # but their _members are. Append an underscore to all things in l
-        L.extend([f"_{x}" for x in L])
+        # but their _members are. Accept both names (without mutating L)
+        names = list(L)
+        L = names + [f"_{x}" for x in names]
         saved_list = []
         for _attr in self.__dict__:
             if _attr not in L:
@@ -208,10 +208,11 @@ class HDF5Base:
                 )
                 raise
             saved_list.append(_attr)
-        # check that everything was saved
-        not_saved = list(set(L) - set(saved_list))
-        if not not_saved:
-            for i in not_saved:
+        # check that everything was saved (either as x or _x); the old check
+        # `if not not_saved` could never warn
+        saved = {a.lstrip("_") for a in saved_list}
+        for i in names:
+            if i.lstrip("_") not in saved:
                 msg = f"Property {i.lstrip('_')} was not saved!"
                 _logger.warning(msg)
                 self.add_to_log(msg)
@@ -338,14 +339,21 @@ class HDF5Base:
         with h5py.File(self.hdf5_file_name, mode="r+") as f:
             try:
                 assert isinstance(val, self.allowed_types) or val is None
-                if isinstance(val, self.allowed_types):
-                    f[d] = val
-                else:
-                    f[d] = "NONE_TYPE"
             except AssertionError:
                 _logger.exception(
                     f"Error saving {d}: cannot update {type(val)} type!", exc_info=True
                 )
+                raise
+            # `f[d] = val` fails for an existing dataset: replace it
+            if d in f:
+                del f[d]
+            if val is None:
+                f.create_dataset(d, data="NONE_TYPE")
+            else:
+                dset = f.create_dataset(d, data=val)
+                if isinstance(val, pygad.UnitArr):
+                    dset.attrs["special_type"] = "pygad_UnitArr"
+                    dset.attrs["units"] = unit_as_str(val.units)
             msg = f"Data {d} has been updated"
             _logger.info(msg)
             self.add_to_log(msg)

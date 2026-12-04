@@ -1,7 +1,5 @@
 import numpy as np
 import h5py
-from dask.distributed import Client, as_completed
-from dask import delayed
 from baggins.env_config import _cmlogger
 
 __all__ = ["any_snapshot_with_single_BH", "get_idx_in_array"]
@@ -9,7 +7,6 @@ __all__ = ["any_snapshot_with_single_BH", "get_idx_in_array"]
 _logger = _cmlogger.getChild(__name__)
 
 
-# ---- worker function ----
 def _dataset_length(filename):
     with h5py.File(filename, "r") as f:
         return len(f["/PartType5/Masses"])
@@ -17,7 +14,9 @@ def _dataset_length(filename):
 
 def any_snapshot_with_single_BH(file_list):
     """
-    Determine if any snapshot in a list has only one BH particle. Operation is done in parallel with dask.
+    Determine if any snapshot in a list has only one BH particle. Only the
+    length of a single HDF5 dataset is read per file, so a sequential loop with
+    early exit is used (a dask cluster was slower and could leak on errors).
 
     Parameters
     ----------
@@ -29,20 +28,7 @@ def any_snapshot_with_single_BH(file_list):
     single_BH : bool
         is there a snapshot with a single BH?
     """
-    client = Client()  # connects to local Dask cluster
-    tasks = [delayed(_dataset_length)(fname) for fname in file_list]
-
-    futures = client.compute(tasks)
-    single_BH = False
-    for future in as_completed(futures):
-        length = future.result()
-        if length == 1:
-            single_BH = True
-            # cancel all remaining tasks
-            client.cancel(futures)
-            break
-    client.close()
-    return single_BH
+    return any(_dataset_length(fname) == 1 for fname in file_list)
 
 
 def get_idx_in_array(t, tarr):

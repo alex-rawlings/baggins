@@ -1,10 +1,10 @@
 from datetime import datetime
-import inspect
 from matplotlib import rc_file, rcdefaults, rcParams, use
 from matplotlib.pyplot import gcf, subplots, close
 from PIL import Image
 import os
 from baggins._backend.States import PublishingState
+from baggins._backend.Introspection import outermost_caller_filename
 from baggins.env_config import _cmlogger, git_hash, username, date_format, fig_ext
 
 __all__ = [
@@ -22,7 +22,7 @@ _logger = _cmlogger.getChild(__name__)
 _PS = PublishingState()
 
 
-def savefig(fname, fig=None, save_kwargs={}, force_ext=False):
+def savefig(fname, fig=None, save_kwargs=None, force_ext=False):
     """
     Wrapper arounf pyplot's savefig() that adds some more useful meta data
 
@@ -33,39 +33,38 @@ def savefig(fname, fig=None, save_kwargs={}, force_ext=False):
     fig : matplotlib.Figure, optional
         figure object to save, by default None (gets current figure)
     save_kwargs : dict, optional
-        optional kwargs to pass to pyplot.savefig(), by default {}
+        optional kwargs to pass to pyplot.savefig(), by default None
     force_ext : bool
         override config file figure extension, by default False
     """
     if fig is None:
         fig = gcf()
+    if save_kwargs is None:
+        save_kwargs = {}
     if _PS.is_set():
         _fig_ext = "pdf"
     else:
         _fig_ext = fig_ext
-    f = inspect.stack()[-1]  # get outermost caller on stack
+    # outermost caller on the stack (inspect.stack() was slow)
+    creator = outermost_caller_filename()
     now = datetime.now()
     if _fig_ext == "png":
         now = now.strftime(date_format)
-    # ensure things are deterministic
-    try:
-        meta_data = dict(
-            Author=username, Creator=f.filename, CreationDate=now, Keywords=git_hash
-        )
-        os.makedirs(os.path.abspath(os.path.dirname(fname)), exist_ok=True)
-        # save to the correct format
-        if force_ext:
-            fig.savefig(fname, metadata=meta_data, **save_kwargs)
-            figname = fname
-        else:
-            fname_name, fname_ext = os.path.splitext(fname)
-            # protect against cases where no extension is specified, and the
-            # file name has a "." in it
-            _fname = fname_name if fname_ext in (".png", ".pdf") else fname
-            figname = f"{_fname}.{_fig_ext}"
-            fig.savefig(figname, metadata=meta_data, **save_kwargs)
-    finally:
-        del f
+    meta_data = dict(
+        Author=username, Creator=creator, CreationDate=now, Keywords=git_hash
+    )
+    os.makedirs(os.path.abspath(os.path.dirname(fname)), exist_ok=True)
+    # save to the correct format
+    if force_ext:
+        fig.savefig(fname, metadata=meta_data, **save_kwargs)
+        figname = fname
+    else:
+        fname_name, fname_ext = os.path.splitext(fname)
+        # protect against cases where no extension is specified, and the
+        # file name has a "." in it
+        _fname = fname_name if fname_ext in (".png", ".pdf") else fname
+        figname = f"{_fname}.{_fig_ext}"
+        fig.savefig(figname, metadata=meta_data, **save_kwargs)
     _logger.info(f"Saved image: {figname}")
 
 

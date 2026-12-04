@@ -63,11 +63,13 @@ class BrownianData(HDF5Base):
             assert isinstance(v, dict)
         except AssertionError:
             _logger.exception("BH Data must be of type 'dict'", exc_info=True)
+            raise
         try:
             for k in ("id", "xoffset", "voffset"):
                 assert k in v
         except AssertionError:
             _logger.exception(f"BH Data must have key {k}", exc_info=True)
+            raise
 
     def _offset_mag_helper(self, k):
         try:

@@ -105,7 +105,7 @@ fig, ax = plt.subplots(2, 1, sharex="all")
 ax[1].set_xlabel(r"$\theta\degree_\mathrm{defl}$")
 ax[0].set_ylabel(r"$a_\mathrm{h}/\mathrm{pc}$")
 ax[1].set_ylabel(r"$e_\mathrm{h}$")
-ax[0].set_title(f"$\\theta_\mathrm{{defl,min}}={args.angle:.1f}\degree$")
+ax[0].set_title(rf"$\theta_\mathrm{{defl,min}}={args.angle:.1f}\degree$")
 
 
 for j, datdir in enumerate(data_dirs):

@@ -42,22 +42,21 @@ class Brownian(BrownianData):
             )
             raise
         self.ketju_file = kf[0]
-        bh_dict = dict(
-            id=None,
-            xoffset=[],
-            voffset=[],
-        )
-        self.bh1 = bh_dict
-        self.bh2 = bh_dict
-        self.snap_time = []
+        # separate dicts per BH (one shared dict made bh1 and bh2 identical)
+        self.bh1 = dict(id=None, xoffset=[], voffset=[])
+        self.bh2 = dict(id=None, xoffset=[], voffset=[])
+        self.snap_times = []
+        # backwards-compatible alias of snap_times
+        self.snap_time = self.snap_times
         self.radial_separation = []
         self._number_snaps = 0
 
         # collate Brownian motion for all snapshots until binary is bound
-        _bh1, _bh2, *_ = get_bound_binary(self.ketju_file)
+        _bh1, _bh2 = get_bound_binary(self.ketju_file)
         orbit_pars = ketjugw.orbital_parameters(_bh1, _bh2)
+        # time the binary becomes bound (a scalar is required)
         max_snap_idx = snap_num_for_time(
-            self.snaplist, orbit_pars["t"] / Myr, method="floor"
+            self.snaplist, float(orbit_pars["t"][0] / Myr), method="floor"
         )
 
         for i, sf in enumerate(self.snaplist):
@@ -67,9 +66,7 @@ class Brownian(BrownianData):
             if i == 0:
                 star_id_masks = get_all_id_masks(snap)
                 self.bh1["id"], self.bh2["id"] = list(star_id_masks.keys())
-            xcom = get_com_of_each_galaxy(
-                snap, method="ss", masks=star_id_masks, family="stars"
-            )
+            xcom = get_com_of_each_galaxy(snap, mask=star_id_masks, family="stars")
             vcom = get_com_velocity_of_each_galaxy(snap, xcom, masks=star_id_masks)
             for bh, x, v in zip(
                 ((self.bh1, self.bh2)), list(xcom.values()), list(vcom.values())
@@ -79,7 +76,10 @@ class Brownian(BrownianData):
                 bh["voffset"].append(v - snap.bh[bh_id_mask]["vel"])
             self._number_snaps += 1
             self.radial_separation.append(pygad.utils.geo.dist(snap.bh["pos"]))
-            self.snap_time.append(convert_gadget_time(snap))
+            self.snap_times.append(convert_gadget_time(snap))
+            snap.delete_blocks()
+            del snap
+            pygad.gc_full_collect()
 
         self._data_loaded = True
 

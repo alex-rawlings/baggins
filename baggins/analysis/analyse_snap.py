@@ -176,7 +176,7 @@ def get_com_velocity_of_each_galaxy(
             vcoms[idx] = None
             continue
         # for very low resolution snaps
-        if len(masked_subsnap) < min_particle_count and ind == 0:
+        if len(masked_subsnap) <= min_particle_count:
             n = len(masked_subsnap)
             while min_particle_count > 0.5 * n:
                 min_particle_count *= 0.5
@@ -380,8 +380,10 @@ def virial_ratio(snap):
         virial ratio
     """
     v2 = pygad.UnitArr(pygad.utils.geo.dist(snap["vel"])) ** 2
+    # 2K = sum(m v^2); W = 1/2 sum(m Phi), as Phi is the self-gravity potential
+    # (previously returned K/|W|, so equilibrium read 0.5)
     KK = np.sum(snap["mass"] * v2, axis=-1)
-    W = np.sum(snap["mass"] * snap["pot"])
+    W = 0.5 * np.sum(snap["mass"] * snap["pot"])
     return np.abs(KK / W)
 
 
@@ -390,7 +392,9 @@ def calculate_Hamiltonian(snap, chunk=1e5, return_parts=False):
     Determine the total Hamiltonian of a system. Requires that ketju has been
     compiled with the:
     OUTPUTPOTENTIAL
-    flag (so that the potential is saved to the snapshots)
+    flag (so that the potential is saved to the snapshots). The potential
+    energy is 1/2 sum(m Phi), i.e. the snapshot is assumed to contain all
+    particles contributing to Phi.
 
     Parameters
     ----------
@@ -419,7 +423,8 @@ def calculate_Hamiltonian(snap, chunk=1e5, return_parts=False):
         vel_mag = radial_separation(snap["vel"][start:end])
         vel_mag = pygad.UnitArr(vel_mag, "km/s")
         KE += np.sum(0.5 * snap["mass"][start:end] * vel_mag**2)
-        PE += np.sum(snap["pot"][start:end] * snap["mass"][start:end])
+        # 1/2 avoids double-counting pairs in the self-gravity potential
+        PE += 0.5 * np.sum(snap["pot"][start:end] * snap["mass"][start:end])
     if return_parts:
         return KE + PE, KE, PE
     else:
@@ -471,13 +476,16 @@ def get_massive_bh_ID(bhs):
     return bhs["ID"][massive_idx]
 
 
-def _find_radius_for_mass(s, M, centre=[0, 0, 0]):
+def _find_radius_for_mass(s, M, centre=None):
     # determine the radius where the enclosed mass = desired mass M
+    if centre is None:
+        centre = [0, 0, 0]
     r = pygad.utils.geo.dist(s["pos"], centre)
     sorted_idx = np.argsort(r)
     r = r[sorted_idx]
     try:
-        assert np.all(np.diff(r) > 0)
+        # equal radii are valid; this only catches NaNs
+        assert np.all(np.diff(r) >= 0)
     except AssertionError:
         _logger.exception(
             f"Radii are not monotonically ascending! Radii have values {r}",
@@ -494,7 +502,11 @@ def _find_radius_for_mass(s, M, centre=[0, 0, 0]):
         )
         raise
     idx = np.argmin(cumul_mass < M)
-    r_desired = np.interp(M, cumul_mass[idx - 1 : idx + 1], r[idx - 1 : idx + 1])
+    if idx == 0:
+        # the first particle already encloses M (slice below would be empty)
+        r_desired = r[0]
+    else:
+        r_desired = np.interp(M, cumul_mass[idx - 1 : idx + 1], r[idx - 1 : idx + 1])
     return pygad.UnitScalar(r_desired, units=s["pos"].units, subs=s)
 
 
@@ -667,7 +679,7 @@ def gravitational_radiation_radius(bh_masses, ah, tah, H, Gps, e=0):
     assert 0 <= e <= 1
     # eccentricity function
     Q = (1 - e**2) ** (-3.5) * (1 + 73 / 24 * e**2 + 37 / 96 * e**4)
-    m1_m2_M = np.product(bh_masses) * np.sum(bh_masses)
+    m1_m2_M = np.prod(bh_masses) * np.sum(bh_masses)
     # set the constants
     const_G = pygad.physics.G.in_units_of("pc/Msol*km**2/s**2")
     const_c = pygad.physics.c.in_units_of("km/s")
@@ -738,6 +750,10 @@ def get_inner_rho_and_sigma(snap, extent=None):
     else:
         _logger.warning("Inner quantities will be calculated for all stars!")
         subsnap = snap.stars
+        # density_sphere() needs a radius: use the extent of the stars
+        extent = np.max(
+            pygad.utils.geo.dist(subsnap["pos"], pygad.analysis.center_of_mass(snap.bh))
+        )
     inner_density = pygad.UnitScalar(
         density_sphere(np.sum(subsnap["mass"]), extent),
         units=snap["mass"].units / snap["r"].units ** 3,
@@ -771,6 +787,8 @@ def get_G_rho_per_sigma(snaplist, t, extent=None):
     inner_density = np.full_like(ts, np.nan)
     inner_sigma = np.full_like(ts, np.nan)
     idx = snap_num_for_time(snaplist, t, method="floor", units="Myr")
+    # need snapshots idx and idx+1
+    idx = max(0, min(idx, len(snaplist) - 2))
     for i in range(2):
         snap = pygad.Snapshot(snaplist[idx + i], physical=True)
         ts[i] = convert_gadget_time(snap, new_unit="Myr")
@@ -799,9 +817,9 @@ def get_G_rho_per_sigma(snaplist, t, extent=None):
 def shell_com_motions_each_galaxy(
     snap,
     separate_galaxies=True,
-    shell_kw={"start": 1e-6, "stop": 500, "num": 20},
+    shell_kw=None,
     family="stars",
-    Gcom_kw={"initial_radius": 10, "min_particle_count": 10},
+    Gcom_kw=None,
     verbose=True,
 ):
     """
@@ -818,14 +836,18 @@ def shell_com_motions_each_galaxy(
         dict to pass np.geomspace controlling the shell properties:
         start: inner radius of inner shell
         stop: outer radius of outer shell
-        num: number of shells
+        num: number of shell edges (so num-1 shells)
         by default {"start":1e-6, "stop":500, "num":20}
     family : str, optional
         particle family to do the analysis for, by default "stars"
     Gcom_kw : dict, optional
-        optional arguments to pass to get_com_of_each_galaxy, this
-        determines the "global" CoM properties of each galaxy, by default
+        determines the "global" CoM properties of each galaxy:
+        "initial_radius" is the shrinking-sphere start radius,
+        "min_particle_count" is passed to get_com_velocity_of_each_galaxy, and
+        any other keys are passed to pygad.analysis.shrinking_sphere, by default
         {"initial_radius":10, "min_particle_count":10}
+    verbose : bool, optional
+        unused, kept for backwards compatibility
 
     Returns
     -------
@@ -838,22 +860,38 @@ def shell_com_motions_each_galaxy(
     global_vcom : dict
         dict, global CoM velocity of each galaxy
     """
+    shell_kw = dict(
+        {"start": 1e-6, "stop": 500, "num": 20}, **(shell_kw if shell_kw else {})
+    )
+    Gcom_kw = dict(
+        {"initial_radius": 10, "min_particle_count": 10},
+        **(Gcom_kw if Gcom_kw else {}),
+    )
+    initial_radius = Gcom_kw.pop("initial_radius")
+    min_particle_count = Gcom_kw.pop("min_particle_count")
     if separate_galaxies:
         # mask the particles as belonging to one of two progenitors
         id_masks = masks.get_all_id_masks(snap, family=family)
     else:
+        # the same (all-particle) mask for every BH, as the CoM helpers expect
+        # one mask per BH
         subsnap = getattr(snap, family)
-        id_masks = {snap.bh["ID"][0]: pygad.IDMask(subsnap["ID"])}
+        all_mask = pygad.IDMask(subsnap["ID"])
+        id_masks = {bhid: all_mask for bhid in snap.bh["ID"]}
     xcoms = dict()
     vcoms = dict()
     for k in id_masks.keys():
-        xcoms[k] = np.full((shell_kw["num"], 3), np.nan)
-        vcoms[k] = np.full((shell_kw["num"], 3), np.nan)
+        xcoms[k] = np.full((shell_kw["num"] - 1, 3), np.nan)
+        vcoms[k] = np.full((shell_kw["num"] - 1, 3), np.nan)
     global_xcom = get_com_of_each_galaxy(
-        snap, family=family, verbose=verbose, masks=id_masks, **Gcom_kw
+        snap, mask=id_masks, family=family, R=initial_radius, **Gcom_kw
     )
     global_vcom = get_com_velocity_of_each_galaxy(
-        snap, global_xcom, masks=id_masks, family=family, verbose=verbose
+        snap,
+        global_xcom,
+        masks=id_masks,
+        min_particle_count=min_particle_count,
+        family=family,
     )
     shell_radii = np.geomspace(**shell_kw)
     # iterate over each shell
@@ -882,7 +920,7 @@ def projected_quantities(
     obs=10,
     family="stars",
     masks=None,
-    r_edges=np.geomspace(2e-1, 20, 51),
+    r_edges=None,
     rng=None,
 ):
     """
@@ -907,7 +945,8 @@ def projected_quantities(
         If None, the system is treated as a whole and the projected half
         mass radius is assigned to just one BH ID., by default None
     r_edges : array-like, optional
-        edges of radial bins for density profile, by default np.geomspace(2e-1, 20, 51)
+        edges of radial bins for density profile, by default None
+        (np.geomspace(2e-1, 20, 51))
     rng : np.random._generator.Generator, optional
         random number generator, by default None (creates a new instance)
 
@@ -930,6 +969,8 @@ def projected_quantities(
         if masking attempted without BHs in snapshot
     """
     assert snap.phys_units_requested
+    if r_edges is None:
+        r_edges = np.geomspace(2e-1, 20, 51)
     num_bhs = len(snap.bh["mass"])
     if masks is not None:
         assert len(masks) == num_bhs
@@ -947,8 +988,9 @@ def projected_quantities(
     # set up rng and distributions
     if rng is None:
         rng = np.random.default_rng(set_seed_time())
-    rot_axis = rng.uniform(-1, 1, (obs, 3))
-    rot_angle = rng.uniform(0, np.pi, obs)
+    # isotropically distributed orientations (axes drawn from a cube with a
+    # uniform angle are not uniform over rotations)
+    rotations = scipy.spatial.transform.Rotation.random(obs, random_state=rng)
     now = datetime.now()
 
     def _helper_func(s, proj, re, c):
@@ -1012,57 +1054,58 @@ def projected_quantities(
         if num_bhs < 1:
             raise ValueError("BHs must be present in snapshot for masking!")
         for bhid in snap.bh["ID"]:
-            centre_guess_dict[bhid] = snap.stars[snap.bh["ID"] == bhid]["pos"]
+            # the BH position is the centre guess (the star mask used before
+            # had the length of the BH array)
+            centre_guess_dict[bhid] = snap.bh["pos"][snap.bh["ID"] == bhid][0]
             subsnap_dict[bhid] = getattr(snap[masks[bhid]], family)
 
-    # pre-allocate dictionaries
-    eff_rad = dict.fromkeys(centre_guess_dict.keys(), np.full(3 * obs, np.nan))
-    vsig2_re = dict.fromkeys(centre_guess_dict.keys(), np.full(3 * obs, np.nan))
-    vsig2_r = dict.fromkeys(
-        centre_guess_dict.keys(), np.full((3 * obs, len(r_edges) - 1), np.nan)
-    )
-    surf_rho = dict.fromkeys(
-        centre_guess_dict.keys(), np.full((3 * obs, len(r_edges) - 1), np.nan)
-    )
+    # pre-allocate dictionaries (separate arrays per galaxy: dict.fromkeys
+    # shared one array between all keys)
+    nbins = len(r_edges) - 1
+    eff_rad = {k: np.full(3 * obs, np.nan) for k in centre_guess_dict}
+    vsig2_re = {k: np.full(3 * obs, np.nan) for k in centre_guess_dict}
+    vsig2_r = {k: np.full((3 * obs, nbins), np.nan) for k in centre_guess_dict}
+    surf_rho = {k: np.full((3 * obs, nbins), np.nan) for k in centre_guess_dict}
 
     # for each distinct galaxy in the sim
     for j, bhid in enumerate(centre_guess_dict.keys()):
-        centre = pygad.analysis.shrinking_sphere(
+        centre0 = pygad.analysis.shrinking_sphere(
             subsnap_dict[bhid], centre_guess_dict[bhid], shrink_sphere_r0[family]
         )
         _logger.debug(
-            f"Difference between centre guess and shrinking sphere centre is: {centre_guess_dict[bhid][0] - centre}"
+            f"Difference between centre guess and shrinking sphere centre is: {centre_guess_dict[bhid] - centre0}"
         )
+        # rotation currently applied to the (root) snapshot
+        current = scipy.spatial.transform.Rotation.identity()
         for o in range(obs):
-            # rotate the snapshot, and independently the CoM
-            rot = pygad.transformation.rot_from_axis_angle(
-                rot_axis[o] - centre, rot_angle[o]
+            # rotate the snapshot from the current to the new orientation, and
+            # independently the CoM
+            rel = rotations[o] * current.inv()
+            pygad.Rotation(rel.as_matrix()).apply(subsnap_dict[bhid], total=True)
+            current = rotations[o]
+            centre = current.apply(np.asarray(centre0))
+            # the three projections in parallel
+            results = dask.compute(
+                *[
+                    dask.delayed(_helper_func)(subsnap_dict[bhid], i, r_edges, centre)
+                    for i in range(3)
+                ]
             )
-            rot.apply(subsnap_dict[bhid], total=True)
-            _rot = scipy.spatial.transform.Rotation.from_matrix(rot.rotmat)
-            centre = _rot.apply(centre)
-            results = []
-            # set up the parallelism
-            for job in range(3):
-                results.append(
-                    dask.delayed(_helper_func)(subsnap_dict[bhid], job, r_edges, centre)
-                )
-            results = dask.compute(*results)
-            # move results to a better format
             for i, r in enumerate(results):
                 idx_0 = 3 * o + i
-                idx_1 = 3 * (o + 1) + i
                 eff_rad[bhid][idx_0] = r[0]
                 vsig2_re[bhid][idx_0] = r[1]
-                vsig2_r[bhid][idx_0:idx_1] = r[2]
-                surf_rho[bhid][idx_0:idx_1] = r[3]
+                vsig2_r[bhid][idx_0] = r[2]
+                surf_rho[bhid][idx_0] = r[3]
+        # undo the rotation so the caller's snapshot is left unchanged
+        pygad.Rotation(current.inv().as_matrix()).apply(subsnap_dict[bhid], total=True)
         subsnap_dict[bhid].delete_blocks()
         subsnap_dict[bhid] = None
     _logger.info(f"Projected quantities determined in {datetime.now()-now}")
     return eff_rad, vsig2_re, vsig2_r, surf_rho
 
 
-def inner_DM_fraction(snap, Re=None):
+def inner_DM_fraction(snap, Re=None, centre=None):
     """
     Determine the dark matter fraction within 1 Re
 
@@ -1072,6 +1115,8 @@ def inner_DM_fraction(snap, Re=None):
         snapshot to analyse
     Re : pygad.UnitArr, optional
         effective radius, by default None (calculates the value)
+    centre : array-like, optional
+        centre of the aperture, by default None (the origin)
 
     Returns
     -------
@@ -1081,7 +1126,7 @@ def inner_DM_fraction(snap, Re=None):
     if Re is None:
         Re, *_ = projected_quantities(snap)
         Re = np.nanmedian(list(Re.values())[0])
-    ball_mask = pygad.BallMask(Re)
+    ball_mask = pygad.BallMask(Re) if centre is None else pygad.BallMask(Re, centre)
     dm_mass = np.sum(snap.dm[ball_mask]["mass"])
     star_mass = np.sum(snap.stars[ball_mask]["mass"])
     return dm_mass / (dm_mass + star_mass)
@@ -1130,14 +1175,23 @@ def shell_flow_velocities(snap, R, centre=None, direction="out", dt="5 Myr"):
     t = pygad.Translation(-centre)
     # radial velocity appears to be updated after translation too
     t.apply(snap)
-    rpred = snap["r"] + snap["vrad"] * dt
+    # radial velocity computed directly: pygad's derived "vrad" block uses
+    # np.inner for inner1d, which builds an (N, N) array
+    pos = snap["pos"].view(np.ndarray)
+    r = np.linalg.norm(pos, axis=-1)
+    vrad_all = np.sum(pos * snap["vel"].view(np.ndarray), axis=-1) / r
+    rpred = r + vrad_all * float(dt)
+    R = float(R)
     if direction == "out":
         # particles are less than R originally, but move outwards
-        mask = (snap["r"] < R) & (rpred >= R)
+        mask = (r < R) & (rpred >= R)
     else:
         # particles are further than R originally, but move inwards
-        mask = (snap["r"] >= R) & (rpred < R)
-    return snap[mask]["vrad"].view(np.ndarray)
+        mask = (r >= R) & (rpred < R)
+    vrad = vrad_all[mask]
+    # restore the caller's frame
+    t.inverse().apply(snap)
+    return vrad
 
 
 def angular_momentum_difference_gal_BH(snap, mask=None):
@@ -1168,10 +1222,10 @@ def angular_momentum_difference_gal_BH(snap, mask=None):
     else:
         L_gal = snap.stars[mask]["angmom"].sum(axis=0)
     L_bh = snap.bh["angmom"].sum(axis=0)
-    theta = np.arccos(
-        np.sum(L_gal * L_bh, axis=-1)
-        / (pygad.utils.geo.dist(L_gal) * pygad.utils.geo.dist(L_bh))
+    cos_theta = np.sum(L_gal * L_bh, axis=-1) / (
+        pygad.utils.geo.dist(L_gal) * pygad.utils.geo.dist(L_bh)
     )
+    theta = np.arccos(np.clip(cos_theta, -1.0, 1.0))
     return theta, L_bh, L_gal
 
 
@@ -1237,7 +1291,7 @@ def escape_velocity(snap):
     return lambda r: np.sqrt(2 * np.abs(np.interp(r, snap["r"][idx], snap["pot"][idx])))
 
 
-def count_new_hypervelocity_particles(snap, prev=[], vesc=None, family="stars"):
+def count_new_hypervelocity_particles(snap, prev=None, vesc=None, family="stars"):
     """
     Determine hypervelocity particles, with consideration of if they have
     already been counted
@@ -1248,7 +1302,7 @@ def count_new_hypervelocity_particles(snap, prev=[], vesc=None, family="stars"):
         snapshot to analyse
     prev : list, optional
         list of particle IDs that have already been identified as hypervelocity
-        in a previous snapshot, by default []
+        in a previous snapshot, by default None (empty list)
     vesc : function, optional
         escape velocity function, by default None (calls method to determine)
     family : str, optional
@@ -1268,8 +1322,12 @@ def count_new_hypervelocity_particles(snap, prev=[], vesc=None, family="stars"):
     vesc_eval = vesc(subsnap["r"])
     # determine the particles with a velocity above the escape velocity
     hyper_ids = subsnap["ID"][vmag > vesc_eval]
-    # get the IDs of new hypers
-    new_hyper_ids = [n for n in hyper_ids if n not in prev]
+    # get the IDs of new hypers (a shared mutable default accumulated IDs
+    # between calls before; set lookup instead of an O(N*M) list scan)
+    if prev is None:
+        prev = []
+    seen = set(prev)
+    new_hyper_ids = [n for n in hyper_ids if n not in seen]
     prev.extend(new_hyper_ids)
     return len(new_hyper_ids), prev
 
@@ -1301,12 +1359,19 @@ def velocity_anisotropy(snap, r_edges, xcom=None, vcom=None, qcut=1.0, eps=1e-16
     np.ndarray
         number of particles per radial bin
     """
+    trans = []
+    # asarray: lists are allowed by the docstring, but cannot be negated
     if xcom is not None:
-        pygad.Translation(-xcom).apply(snap)
+        trans.append(pygad.Translation(-np.asarray(xcom)))
     if vcom is not None:
-        pygad.Boost(-vcom).apply(snap)
+        trans.append(pygad.Boost(-np.asarray(vcom)))
+    for T in trans:
+        T.apply(snap)
     r = pygad.utils.geo.dist(snap["pos"])
     v_sphere = spherical_components(snap["pos"], snap["vel"])
+    # restore the caller's frame
+    for T in trans:
+        T.inverse().apply(snap)
     if qcut < 1:
         vmag = radial_separation(snap["vel"])
         mask = vmag < np.nanquantile(vmag, qcut)
@@ -1365,30 +1430,61 @@ def softened_inverse_r(r, h):
     return _inv_r_soft
 
 
-def softened_acceleration(
-    snap, h={"stars": None, "dm": None, "bh": None}, centre=[0, 0, 0], exclude_id=[]
-):
+def _softened_inverse_r3(r, h):
     """
-    Determine the Gadget-softened acceleration
+    Gadget (cubic spline) force kernel g(r) such that the softened
+    acceleration is G * m * g(r) * dx; equals 1/r^3 for r >= h.
+    """
+    r = np.asarray(r, dtype=float)
+    if h is None or h <= 0:
+        return 1 / r**3
+    hinv = 1 / h
+    u = r * hinv
+    g = np.empty_like(r)
+    mask = u >= 1
+    g[mask] = 1 / r[mask] ** 3
+    mask = u < 0.5
+    g[mask] = hinv**3 * (10.666666666667 + u[mask] ** 2 * (32.0 * u[mask] - 38.4))
+    mask = (u >= 0.5) & (u < 1)
+    um = u[mask]
+    g[mask] = hinv**3 * (
+        21.333333333333
+        - 48.0 * um
+        + 38.4 * um**2
+        - 10.666666666667 * um**3
+        - 0.066666666667 / um**3
+    )
+    return g
+
+
+def softened_acceleration(snap, h=None, centre=None, exclude_id=None):
+    """
+    Determine the Gadget-softened acceleration (per unit G, i.e. multiply by
+    G for the physical acceleration)
 
     Parameters
     ----------
     snap : pygad.Snapshot
         snapshot to analyse
     h : dict, optional
-        particle family softenings, by default {"stars":None, "dm":None, "bh":None}
+        particle family softenings, by default None (no softening)
     centre : array-like, optional
-        centre to determine r from, by default [0,0,0]
+        centre to determine r from, by default None ([0,0,0])
     exclude_id : list, optional
-        particle IDs to exclude from the calculation, by default []
+        particle IDs to exclude from the calculation, by default None
 
     Returns
     -------
     accel : array-like
         vector of accelerations evaluated at position `centre`
     """
+    if h is None:
+        h = {}
+    if centre is None:
+        centre = [0, 0, 0]
+    centre = np.asarray(centre, dtype=float)
     accel = np.zeros(3)
-    if exclude_id:
+    if exclude_id is not None and len(exclude_id) > 0:
         id_mask = pygad.IDMask(exclude_id)
     else:
         id_mask = None
@@ -1397,11 +1493,12 @@ def softened_acceleration(
         subsnap = getattr(snap, family)
         if id_mask is not None:
             subsnap = subsnap[~id_mask]
-        r = pygad.utils.geo.dist(subsnap["pos"], centre)
-        inv_r = softened_inverse_r(r, h[family])
-        accel += np.sum(
-            np.atleast_2d(subsnap["mass"] * inv_r**3).T * subsnap["pos"], axis=0
-        )
+        # separation from the evaluation point (centre was not subtracted, and
+        # the potential kernel cubed was used instead of the force kernel)
+        dx = np.asarray(subsnap["pos"]) - centre
+        r = np.linalg.norm(dx, axis=-1)
+        g = _softened_inverse_r3(r, h.get(family))
+        accel += np.sum((np.asarray(subsnap["mass"]) * g)[:, np.newaxis] * dx, axis=0)
     return accel
 
 
@@ -1444,9 +1541,15 @@ def _set_bound_search_rad(snap):
         subsnapshot with just those particles to search for boundedness
     """
     rinf = influence_radius(snap)
-    bh_id = get_massive_bh_ID(snap)
-    ball_mask = pygad.BallMask(rinf[bh_id], snap.bh[snap.bh["ID"] == bh_id]["pos"])
-    return snap[pygad.IDMask(snap.bh["ID"]) | pygad.IDMask(snap.stars["ID"])][ball_mask]
+    # BH subsnapshot (the whole snapshot was passed, giving the ID of the most
+    # massive particle of any family)
+    bh_id = get_massive_bh_ID(snap.bh)
+    ball_mask = pygad.BallMask(rinf[bh_id], snap.bh[snap.bh["ID"] == bh_id]["pos"][0])
+    # apply the ball first so the ID mask is small (same particle set)
+    ids = np.concatenate(
+        [np.asarray(snap.bh[ball_mask]["ID"]), np.asarray(snap.stars[ball_mask]["ID"])]
+    )
+    return snap[pygad.IDMask(ids)]
 
 
 def find_individual_bound_particles(snap, return_extra=False):
@@ -1483,8 +1586,8 @@ def find_individual_bound_particles(snap, return_extra=False):
     trans.apply(subsnap, total=True)
     boost.apply(subsnap, total=True)
     try:
-        assert np.all(subsnap.bh[bh_id_mask]["pos"] < 1e-12)
-        assert np.all(subsnap.bh[bh_id_mask]["vel"] < 1e-12)
+        assert np.all(np.abs(subsnap.bh[bh_id_mask]["pos"]) < 1e-12)
+        assert np.all(np.abs(subsnap.bh[bh_id_mask]["vel"]) < 1e-12)
     except AssertionError:
         _logger.exception(
             f"The centering has not worked, cannot find the bound particles! The BH has position {subsnap.bh[bh_id_mask]['pos']} and velocity {subsnap.bh[bh_id_mask]['vel']}",
@@ -1541,10 +1644,11 @@ def relax_time(snap, r):
             "Calculation only valid for stellar particles with constant mass!",
             exc_info=True,
         )
+        raise
     if not isinstance(r, pygad.UnitArr):
         r = pygad.UnitScalar(r, snap["pos"].units)
-    id_mask = pygad.IDMask(get_massive_bh_ID(snap))
-    centre = pygad.analysis.shrinking_sphere(snap.stars, snap.bh[id_mask]["pos"], 30)
+    id_mask = pygad.IDMask(get_massive_bh_ID(snap.bh))
+    centre = pygad.analysis.shrinking_sphere(snap.stars, snap.bh[id_mask]["pos"][0], 30)
     ball_mask = pygad.BallMask(r, centre)
     G = pygad.physics.G.in_units_of("kpc/Msol*(km/s)**2")
     coulomb = np.log(
@@ -1618,7 +1722,7 @@ def observable_cluster_props_BH(
     r_centres_gal = r_centres_gal[~nan_idx]
     gal_dens = gal_dens[~nan_idx]
     try:
-        np.all(np.diff(r_centres_gal) > 0)
+        assert np.all(np.diff(r_centres_gal) > 0)
     except AssertionError:
         _logger.exception("Radii not monotonically increasing", exc_info=True)
         raise
@@ -1635,12 +1739,17 @@ def observable_cluster_props_BH(
         visible = True
         cluster_max_r = rinfl
     else:
-        cluster_max_r_idx = (
-            np.argmin(cluster_dens > background_dens) + 1
-        )  # plus 1 so we get the full bin
-        cluster_max_r = r_centres_cluster[cluster_max_r_idx] - snap.bh["r"].flatten()
+        # plus 1 so we get the full bin (but stay within the array)
+        cluster_max_r_idx = min(
+            np.argmin(cluster_dens > background_dens) + 1, len(r_centres_cluster) - 1
+        )
+        # scalar in both branches (was indexed with [0] below, which failed
+        # for the scalar rinfl)
+        cluster_max_r = (r_centres_cluster[cluster_max_r_idx] - snap.bh["r"].flatten())[
+            0
+        ]
         # now fit the cluster that is visible above the background
-        r_centres_cluster, cluster_dens = _get_cluster_density(cluster_max_r[0])
+        r_centres_cluster, cluster_dens = _get_cluster_density(cluster_max_r)
         if r_centres_cluster[0] < r_centres_gal[0]:
             # protect against low-particle noise in centre
             visible = False
@@ -1651,14 +1760,14 @@ def observable_cluster_props_BH(
         if proj is None:
             # we are taking a 3D Ball within which we calculate cluster props
             cluster_mask = pygad.BallMask(
-                cluster_max_r[0], center=snap.bh["pos"].flatten()
+                cluster_max_r, center=snap.bh["pos"].flatten()
             )
         else:
             # we are taking a cylinder with a projected radius the same as the
             # cluster
             xyaxis = list(set({0, 1, 2}).difference({proj}))
             cluster_mask = masks.get_cylindrical_mask(
-                cluster_max_r[0], proj=proj, centre=snap.bh["pos"][:, xyaxis].flatten()
+                cluster_max_r, proj=proj, centre=snap.bh["pos"][:, xyaxis].flatten()
             )
         obs_props["cluster_mass"] = np.sum(snap.stars[cluster_mask]["mass"])
         obs_props["cluster_Re_pc"] = pygad.analysis.half_mass_radius(

@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import itertools
 import pygad
 import ketjugw
-from baggins.analysis import get_bound_binary, get_bh_particle_pair
+from baggins.analysis.analyse_ketju import get_bound_binary, get_bh_particle_pair
 from baggins.plotting import plot_galaxies_with_pygad
 
 

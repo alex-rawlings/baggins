@@ -14,6 +14,7 @@ from baggins.analysis.analyse_snap import (
     gravitational_radiation_radius,
 )
 from baggins.general.pygad_helper import snap_num_for_time
+from baggins.analysis.helpers import KetjuMergerInfo
 from baggins.analysis.analyse_ketju import (
     get_bound_binary,
     linear_fit_get_H,
@@ -61,7 +62,8 @@ class BHBinary(BHBinaryData):
         super().__init__()
         self.merger_pars = read_parameters(paramfile)
         self.analysis_pars = read_parameters(apfile)
-        if self.merger_pars["file_locations"]["perturb_sub_dir"] is None:
+        # perturbation keys are optional (PerturbedMergerIC has been removed)
+        if self.merger_pars["file_locations"].get("perturb_sub_dir") is None:
             # we are dealing with a non-perturbed simulation set
             data_path = os.path.join(
                 self.merger_pars["file_locations"]["save_location"], perturbID, "output"
@@ -90,12 +92,15 @@ class BHBinary(BHBinaryData):
         self.gr_safe_radius = self.analysis_pars["bh_binary"]["target_semimajor_axis"][
             "value"
         ]
-        bh1, bh2, self.merger_info = get_bound_binary(self.bhfile)
+        # get_bound_binary() returns only the two BHs
+        bh1, bh2 = get_bound_binary(self.bhfile)
+        self.merger_info = KetjuMergerInfo(self.bhfile)
         self.orbit_params = ketjugw.orbit.orbital_parameters(bh1, bh2)
-        self.time_offset = self.merger_pars["perturb_properties"]["perturb_time"][
-            "value"
-        ]
-        if self.merger_pars["perturb_properties"]["perturb_time"]["unit"] == "Gyr":
+        perturb_time = self.merger_pars.get("perturb_properties", {}).get(
+            "perturb_time", {"value": 0.0, "unit": "Myr"}
+        )
+        self.time_offset = perturb_time["value"]
+        if perturb_time["unit"] == "Gyr":
             self.time_offset *= 1e3
         self.param_estimate_e_quantiles = self.analysis_pars["bh_binary"][
             "eccentricity_quantiles_for_estimates"
@@ -120,8 +125,8 @@ class BHBinary(BHBinaryData):
         # time when binary is 'formed'
         self.binary_formation_time = self.time_offset + self.orbit_params["t"][0] / myr
 
-        # merger timescale
-        if self.merger_info:
+        # merger timescale (the object itself is always truthy)
+        if self.merger_info.merged:
             self.binary_lifetime_timescale = (
                 self.orbit_params["t"][-1] - self.orbit_params["t"][0]
             ) / myr
@@ -130,11 +135,12 @@ class BHBinary(BHBinaryData):
 
         # get the main properties of the binary remnant
         if self.merger_info.merged:
+            # field names as stored in the ketju /mergers dataset
             self.binary_merger_remnant = dict(
                 merged=self.merger_info.merged,
-                mass=self.merger_info.mass,
-                chi=self.merger_info.chi,
-                kick=self.merger_info.kick_magnitude,
+                mass=self.merger_info.m_remnant,
+                chi=self.merger_info.chi_remnant,
+                kick=self.merger_info.kick_velocity,
             )
         else:
             self.binary_merger_remnant = dict(
@@ -151,7 +157,7 @@ class BHBinary(BHBinaryData):
         for sfile in self.snaplist[snap_idx:]:
             s = pygad.Snapshot(sfile, physical=True)
             _r_infl.append(
-                list(influence_radius(snap).values())[0].in_units_of("pc")  # in pc
+                list(influence_radius(s).values())[0].in_units_of("pc")  # in pc
             )
             s.delete_blocks()
             del s
@@ -214,6 +220,7 @@ class BHBinary(BHBinaryData):
         except ValueError:
             _logger.warning("r_hard_time_idx not valid -> setting to 0")
             self.r_hard_time_idx = 0
+            self.r_hard_ecc = np.nan
 
         # index where semimajor axis is more than X pc
         self.a_more_Xpc_idx = self._get_a_more_Xpc_idx()
@@ -264,7 +271,6 @@ class BHBinary(BHBinaryData):
                 r,
                 self.orbit_params["t"] / myr,
                 self.orbit_params["a_R"] / ketjugw.units.pc,
-                xsorted=True,
             )
             return pygad.UnitScalar(tval, units="Myr")
         except ValueError:
@@ -274,7 +280,7 @@ class BHBinary(BHBinaryData):
                     f"Time of {desc} cannot be estimated from the data, as it occurs before the binary is bound! This point will be omitted from further analysis and plots."
                 )
             elif r < self.orbit_params["a_R"][-1] / ketjugw.units.pc:
-                _logger.warnings(
+                _logger.warning(
                     f"Time of {desc} cannot be estimated from the data, as it occurs after the last available data point! This point will be omitted from further analysis and plots."
                 )
             else:

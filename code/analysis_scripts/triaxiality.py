@@ -93,9 +93,11 @@ def dask_helper(s, r):
     if len(s[mask]) < 1000:
         SL.warning(f"Only {len(s[mask])} particles in {r}")
         return (np.nan, np.nan)
-    rats = bgs.analysis.get_galaxy_axis_ratios(s)
+    # apply the radial mask (it was unused), and unpack the (e_edges, b/a, c/a)
+    # return of the energy-binned get_galaxy_axis_ratios(): a single bin
+    _, ba, ca = bgs.analysis.get_galaxy_axis_ratios(s[mask])
     del mask
-    return rats
+    return (ba[0], ca[0])
 
 
 def memory_helper():
@@ -153,10 +155,9 @@ else:
         times[i] = bgs.general.convert_gadget_time(snap)
 
         # recentre snapshot to CoM
-        xcom = bgs.analysis.get_com_of_each_galaxy(
-            snap, method="ss", family=args.family
-        )
-        translation = pygad.Translation(list(xcom.values())[0])
+        xcom = bgs.analysis.get_com_of_each_galaxy(snap, family=args.family)
+        # move the CoM to the origin (was translated by +xcom)
+        translation = pygad.Translation(-list(xcom.values())[0])
         translation.apply(snap, total=True)
 
         # determine radial binning method

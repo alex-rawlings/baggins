@@ -1,13 +1,16 @@
 import os
 import sys
-import warnings
-from matplotlib import rc_file, rcdefaults
-import subprocess
-import yaml
-from cmdstanpy import set_cmdstan_path
-from baggins._backend.Logging import setup_logger
-from baggins._backend.States import TmpDirRegister
-from baggins._backend.CustomWarnings import ExperimentalAPIWarning
+
+# make sure we are using a high enough version of python (checked first)
+assert sys.version_info >= (3, 12), "Required python version >= 3.12"
+
+import warnings  # noqa: E402
+from matplotlib import rc_file, rcdefaults  # noqa: E402
+import subprocess  # noqa: E402
+import yaml  # noqa: E402
+from baggins._backend.Logging import setup_logger  # noqa: E402
+from baggins._backend.States import TmpDirRegister  # noqa: E402
+from baggins._backend.CustomWarnings import ExperimentalAPIWarning  # noqa: E402
 
 
 __all__ = [
@@ -47,8 +50,10 @@ if synthesizer_data is not None:
 # set up the temporary directory register
 TMPDIRs = TmpDirRegister(os.path.join(data_dir, user_params["tmp_dir"]))
 
-# set the stan path
-set_cmdstan_path(user_params["cmdstan"])
+# set the stan path: equivalent to cmdstanpy.set_cmdstan_path() (cmdstanpy
+# validates the path on first use), but avoids importing cmdstanpy here
+if user_params["cmdstan"] is not None:
+    os.environ["CMDSTAN"] = str(user_params["cmdstan"])
 
 username = os.path.basename(home_dir)
 
@@ -91,31 +96,35 @@ if not user_params["disable_plot_style"]:
     rcdefaults()
     rc_file(os.path.join(baggins_dir, "plotting/matplotlibrc"))
 
-# get the git hash
-# only set git hash if in the baggins repo
-if "baggins" in os.getcwd():
-    # the standard git describe command, save git hash to yml file for use
-    # of baggins outside the repo
-    git_hash = (
-        subprocess.run(
-            ["git", "describe", "--always", "--long", "--all"],
-            check=True,
-            capture_output=True,
+# get the git hash: only use git if this package is itself a git checkout
+_repo_dir = os.path.dirname(baggins_dir)
+git_hash = None
+if os.path.exists(os.path.join(_repo_dir, ".git")):
+    try:
+        git_hash = (
+            subprocess.run(
+                ["git", "-C", _repo_dir, "describe", "--always", "--long", "--all"],
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode()
+            .rstrip("\n")
         )
-        .stdout.decode()
-        .rstrip("\n")
-    )
-    internal_params["git_hash"] = git_hash
-    # make updates to env_params.yml file
-    with open(env_params_file, "w") as f:
-        yaml.safe_dump_all(
-            [user_params, internal_params], f, explicit_end=True, explicit_start=True
-        )
+    except (OSError, subprocess.CalledProcessError):
+        _cmlogger.debug("Unable to determine git hash, reading from file instead.")
+if git_hash is not None:
+    # save git hash to yml file for use of baggins outside the repo; only
+    # rewrite when it changes to avoid races between concurrent imports
+    if internal_params.get("git_hash") != git_hash:
+        internal_params["git_hash"] = git_hash
+        with open(env_params_file, "w") as f:
+            yaml.safe_dump_all(
+                [user_params, internal_params],
+                f,
+                explicit_end=True,
+                explicit_start=True,
+            )
 else:
     if usage_mode == "dev":
         _cmlogger.warning("Operating outside the git repo. Git hash read from file.")
     git_hash = internal_params["git_hash"]
-
-
-# make sure we are using a high enough version of python
-assert sys.version_info >= (3, 8, 6), "Required python version >= 3.8.6"

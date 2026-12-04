@@ -55,7 +55,9 @@ class EccentricitySystem:
         self.m2 = min(m1, m2)
         self.ellipticity = ellipticity
         self._rho = rho
-        self._stellar_sigma = stellar_sigma * self._km_per_s
+        self._stellar_sigma = (
+            None if stellar_sigma is None else stellar_sigma * self._km_per_s
+        )
         self.rmax = rmax
 
         # pre-instantiate variables that result from integration
@@ -93,6 +95,8 @@ class EccentricitySystem:
         if v is not None and (v < 0 or v >= 1):
             raise AssertionError("Ellipticity must be between 0 and 1!")
         self._ellipticity = v
+        # Avec depends on the ellipticity (the scanner changes it between scans)
+        self.__dict__.pop("Avec", None)
 
     @cached_property
     def mbin(self):
@@ -252,10 +256,12 @@ class EccentricitySystem:
 
         def _df_taylor(m):
             v_single, v_single_norm = _set_vel(m, v)
+            # low-velocity limit of _df_general (the G^2 factor was missing)
             return -(
                 v_single
                 * 8
                 * np.sqrt(np.pi)
+                * self._G**2
                 * m
                 * self._rho
                 * self.logL
@@ -576,8 +582,9 @@ class EccentricitySystem:
         )
         ax.add_collection(lines)
         ax.set_xlim(0, 180)
-        cbar = fig.colorbar(lines)
-        cbar.set_label("$v_0/\mathrm{km\,s^{-1}}$")
+        # `fig` was undefined when an axis was passed in
+        cbar = ax.figure.colorbar(lines, ax=ax)
+        cbar.set_label(r"$v_0/\mathrm{km\,s^{-1}}$")
         return ax
 
     def add_artifical_end_to_curve(self, t_shift=0):
@@ -590,7 +597,8 @@ class EccentricitySystem:
             deflection angle shift, by default 0
         """
         self._theta = np.insert(self._theta, 0, np.pi - t_shift)
-        self._ecc = np.append(self._ecc, 1)
+        # prepend, consistent with theta and bs (was appended)
+        self._ecc = np.insert(self._ecc, 0, 1)
         self._bs = np.insert(self._bs, 0, 0)
 
     def __str__(self):

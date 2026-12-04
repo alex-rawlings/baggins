@@ -1,10 +1,11 @@
 import pickle
 import os
-import inspect
+import re
 import shutil
 import h5py
 from datetime import datetime, timezone
 from multiprocessing import managers
+from baggins._backend.Introspection import outermost_caller_filename
 from baggins.env_config import _cmlogger, git_hash, TMPDIRs
 
 
@@ -63,7 +64,7 @@ def save_data(data, filename, protocol=pickle.HIGHEST_PROTOCOL, exist_ok=False):
     try:
         assert all([k not in data for k in ["__githash", "__script"]])
         data["__githash"] = git_hash
-        data["__script"] = inspect.stack()[-1].filename
+        data["__script"] = outermost_caller_filename()
     except AssertionError:
         _logger.exception(
             "Reserved keyword has been used in input data!", exc_info=True
@@ -104,7 +105,7 @@ def load_data(filename, load_meta=False):
         return d
     else:
         for k in ["__githash", "__script"]:
-            d.pop(k)
+            d.pop(k, None)
         return d
 
 
@@ -134,8 +135,8 @@ def get_files_in_dir(path, ext=".hdf5", name_only=False, recursive=False):
     if recursive:
         for root, dirs, files in os.walk(path):
             for f in files:
-                if f.split(".")[-1] == ext.lstrip("."):
-                    file_list.append(os.path.join(root, f))
+                if f.endswith(ext):
+                    file_list.append(f if name_only else os.path.join(root, f))
     else:
         with os.scandir(path) as s:
             for entry in s:
@@ -145,7 +146,14 @@ def get_files_in_dir(path, ext=".hdf5", name_only=False, recursive=False):
     return file_list
 
 
-def get_snapshots_in_dir(path, ext=".hdf5", exclude=[]):
+def _snap_sort_key(x):
+    # sort by the last '_<digits>' group in the file name, so that e.g.
+    # 'snap_000.bak-1.hdf5' does not raise; files without a number go last
+    m = re.findall(r"_(\d+)", os.path.basename(x))
+    return (0, int(m[-1]), x) if m else (1, 0, x)
+
+
+def get_snapshots_in_dir(path, ext=".hdf5", exclude=None):
     """
     Get a list of the full-path name of all snapshots within a directory.
 
@@ -165,26 +173,24 @@ def get_snapshots_in_dir(path, ext=".hdf5", exclude=[]):
         alphabetically-sorted list of snapshot files
     """
     all_files = get_files_in_dir(path, ext=ext)
-    exclude.append("ketju_bhs")
+    exclude = ["ketju_bhs"] + (list(exclude) if exclude is not None else [])
     for e in exclude:
         all_files = [f for f in all_files if e not in f]
     # re-sort, to protect agaist cases where there are more than 1000 snaps
-    all_files.sort(
-        key=lambda x: int(os.path.splitext(os.path.basename(x))[0].split("_")[-1])
-    )
+    all_files.sort(key=_snap_sort_key)
     # filter out corrupt snaps
-    bad_snaps = []
+    bad_snaps = set()
     has_bak_snaps = False
     for s in all_files:
         try:
             with h5py.File(s, "r") as f:
                 # this throws an error if corrupt
                 f["Header"].attrs
-        except KeyError:
+        except (KeyError, OSError):
             _logger.warning(
                 f"Snapshot {s} potentially corrupt. Removing it from the list of snapshots!"
             )
-            bad_snaps.append(s)
+            bad_snaps.add(s)
         if not has_bak_snaps and "bak-" in s:
             _logger.warning(
                 "A 'bak-' file has been detected! The alphabetical order of the snapshot list cannot be guaranteed!"

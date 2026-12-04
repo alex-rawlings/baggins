@@ -53,14 +53,22 @@ class TmpDirRegister:
     def make_new_dir(self):
         """
         Make a new temporary directory, and add it to the register
+
+        Returns
+        -------
+        dir_name : str
+            path of the new directory
         """
         now = datetime.now().strftime("%Y%m%d_%H%M%S")
-        dir_name = f"{self._basename}_{now}"
+        base = f"{self._basename}_{now}"
+        dir_name = base
         i = 0
         N = 10
+        # suffix the base name (not the previous attempt) on collision
         while os.path.exists(dir_name) and i < N:
-            dir_name = f"{dir_name}_{i}"
+            dir_name = f"{base}_{i}"
             i += 1
-        assert i < N
+        assert not os.path.exists(dir_name)
         os.makedirs(dir_name)
         self._register.append(dir_name)
+        return dir_name

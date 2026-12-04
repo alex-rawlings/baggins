@@ -42,7 +42,7 @@ class ScientificDumper(yaml.SafeDumper):
         elif data == -self.inf_value:
             value = "-.inf"
         else:
-            if 0.1 < data < 1e4:
+            if 0.1 < abs(data) < 1e4:
                 value = repr(data).lower()
             else:
                 value = f"{data:.8e}".lower()
@@ -176,8 +176,9 @@ def read_parameters(filepath):
                 method = getattr(np, v)
                 d["value"] = method(*args)
             elif isinstance(v, str):
-                if v[-1] == "/":
-                    d[k] = v.rstrip("/")
+                # strip trailing slashes before parsing (was overwritten before)
+                if v.endswith("/"):
+                    v = v.rstrip("/")
                 d[k] = np_helper.parse_np_expression(v)
             elif isinstance(v, dict):
                 lev += 1
@@ -187,12 +188,11 @@ def read_parameters(filepath):
 
     with open(filepath, "r") as f:
         params_list = list(yaml.safe_load_all(f))
+    # unpack first, so top-level values of the first block are also parsed
+    params_list = [_unpack_helper(params, lev=0) for params in params_list]
     params_and_calc = params_list[0].copy()
     params_and_calc["calculated"] = {}
-    for i, params in enumerate(params_list):
-        params = _unpack_helper(params, lev=0)
-        if i == 0:
-            continue
+    for params in params_list[1:]:
         for k in params.keys():
             params_and_calc["calculated"][k] = params[k]
     return params_and_calc
@@ -247,7 +247,7 @@ def write_calculated_parameters(data, filepath):
         for line in lines:
             f.write(line)
             # we have reached the end of the parameter section
-            if "..." in line:
+            if line.strip() == "...":
                 break
         f.write("\n")
         s = yaml.dump_all(
@@ -344,7 +344,11 @@ def read_simulation_parameters(snapdir, *p, parfile=None):
     with open(parfile, "r") as f:
         params = f.readlines()
         for param in params:
-            k, v = param.split()
+            parts = param.split(None, 1)
+            if len(parts) != 2:
+                # skip blank or malformed lines
+                continue
+            k, v = parts[0], parts[1].strip()
             for _p, pattern in patterns.items():
                 if pattern.fullmatch(k):
                     matched_patterns.add(_p)

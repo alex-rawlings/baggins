@@ -1,3 +1,4 @@
+import copy
 import numpy as np
 import scipy.spatial.distance
 import scipy.signal
@@ -207,7 +208,7 @@ def get_bound_binary(ketju_file, **kwargs):
     bh2 : ketjugw.Particle
         same as bh1, but for bh2
     """
-    kwargs["interp"] = False
+    kwargs.setdefault("interp", False)
     bh1, bh2 = get_bh_particle_pair(ketju_file, **kwargs)
     idx1, idx2 = equal_tail_indices(bh1.t, bh2.t)
     _logger.debug(
@@ -222,7 +223,8 @@ def get_bound_binary(ketju_file, **kwargs):
         if len(bh1) == 1 or len(bh2) == 1:
             raise AssertionError("Length of 'bound binary' is 1")
     except Exception as e:
-        _logger.exception(f"No binaries found! {e}", exc_info=True)
+        # leave reporting of the traceback to the caller, which may handle it
+        _logger.debug(f"No binaries found in {ketju_file}: {e!r}")
         raise
     return bh1, bh2
 
@@ -249,26 +251,32 @@ def get_binary_before_bound(ketju_file, **kwargs):
     kwargs["interp"] = True
     bh1, bh2 = get_bh_particle_pair(ketju_file, **kwargs)
     energy_mask = ketjugw.orbital_energy(bh1, bh2) > 0
-    try:
-        bound_idx = len(energy_mask) - get_idx_in_array(1, energy_mask[::-1])
-        bound_state = "normal"
-    except AssertionError:
+    unbound_idxs = np.flatnonzero(energy_mask)
+    if len(unbound_idxs) == 0:
+        bound_state = "always"
+        try:
+            raise AssertionError("Binary system is never unbound!")
+        except AssertionError:
+            _logger.exception("Binary system is never unbound!", exc_info=True)
+            raise
+    elif energy_mask[-1]:
+        # data ends unbound: use all data (a slice end of -1 dropped the last
+        # sample before)
+        bound_idx = None
         if np.all(energy_mask):
             _logger.warning(
                 "Binary system has not become bound! We will use all data from the BH particles."
             )
-            bound_idx = -1
             bound_state = "never"
-        elif np.all(~energy_mask):
-            bound_state = "always"
-            _logger.exception("Binary system is never unbound!", exc_info=True)
-            raise
         else:
             _logger.warning(
                 "Binary system is oscillating between bound and unbound, and data ends at an unbound point. We will use all data from the BH particles."
             )
-            bound_idx = -1
             bound_state = "oscillate"
+    else:
+        # up to (and including) the last unbound sample
+        bound_idx = unbound_idxs[-1] + 1
+        bound_state = "normal"
     return bh1[:bound_idx], bh2[:bound_idx], bound_state
 
 
@@ -290,8 +298,9 @@ def get_bh_after_merger(ketju_file):
     assert len(bhs) == 2
     # TODO generalise this to more than two BHs
     merger = KetjuMergerInfo(ketju_file)
-    tmax = _get_tmax_helper(bhs.values())
-    bh = bhs[merger.ID_remnant]
+    tmax = _get_tmax_helper(*bhs.values())
+    # merger fields are length-1 arrays and ketjugw keys are strings
+    bh = bhs[str(int(np.ravel(merger.ID_remnant)[0]))]
     return bh[bh.t > tmax]
 
 
@@ -478,7 +487,7 @@ def determine_merger_timescale(
     """
     try:
         assert nrep > 0
-    except AttributeError:
+    except AssertionError:
         _logger.exception(
             "Number of search repetitions must be greater than 0!", exc_info=True
         )
@@ -486,7 +495,7 @@ def determine_merger_timescale(
     af = np.inf
     ef = np.inf
     n = 0
-    atol *= ketjugw.units.pc
+    # af is in pc below, so atol stays in pc (was converted to ketjugw units)
     while af > atol and ef > etol and n < nrep:
         tp, ap, ep = analytic_evolve_peters_quinlan(
             a0=a0,
@@ -713,11 +722,12 @@ def move_to_centre_of_mass(bh1, bh2):
     v_CM = (bh1.m[:, np.newaxis] * bh1.v + bh2.m[:, np.newaxis] * bh2.v) / M[
         :, np.newaxis
     ]
-    bh1.x -= x_CM
-    bh1.v -= v_CM
-    bh2.x -= x_CM
-    bh2.v -= v_CM
-    # TODO way to edit in place?
+    # shallow copies with new arrays, so the inputs are not modified
+    bh1, bh2 = copy.copy(bh1), copy.copy(bh2)
+    bh1.x = bh1.x - x_CM
+    bh1.v = bh1.v - v_CM
+    bh2.x = bh2.x - x_CM
+    bh2.v = bh2.v - v_CM
     return bh1, bh2
 
 

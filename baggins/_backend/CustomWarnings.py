@@ -1,6 +1,5 @@
 import warnings
 import functools
-import inspect
 
 __all__ = ["ExperimentalAPIWarning", "experimental_api"]
 
@@ -28,17 +27,10 @@ def experimental_api(message=None):
         def issue_warning():
             if name not in warned_names:
                 warned_names.add(name)
-                # Dynamically estimate how deep we are in the call stack
-                # to make the warning point to user code.
-                frame_depth = len(inspect.stack())
-                # Cap stacklevel to a reasonable value (avoid huge numbers)
-                stacklevel = max(22, min(frame_depth - 1, 6))
-                # Force the warning to be shown, even if filters suppress it
+                # warn -> issue_warning -> wrapper/new_init -> user code
                 with warnings.catch_warnings():
                     warnings.simplefilter("always")
-                    warnings.warn(
-                        warning_message, ExperimentalAPIWarning, stacklevel=stacklevel
-                    )
+                    warnings.warn(warning_message, ExperimentalAPIWarning, stacklevel=3)
 
         if isinstance(obj, type):
             orig_init = obj.__init__

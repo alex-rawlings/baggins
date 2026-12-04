@@ -103,7 +103,8 @@ def angle_between_vectors(a, b):
         raise
     a_hat = a / radial_separation(a)[:, np.newaxis]
     b_hat = b / radial_separation(b)[:, np.newaxis]
-    return np.arccos(np.sum(a_hat * b_hat, axis=-1))
+    # clip round-off outside [-1, 1], which would give NaN
+    return np.arccos(np.clip(np.sum(a_hat * b_hat, axis=-1), -1.0, 1.0))
 
 
 def rotate_vec1_to_vec2(v1, v2, tol=1e-9):
@@ -130,51 +131,40 @@ def rotate_vec1_to_vec2(v1, v2, tol=1e-9):
     scipy.spatial.transform.Rotation
         quaternion rotation to rotate v1 to v2
     """
-    # normalise vectors
-    v1 = v1 / np.linalg.norm(v1, axis=0)
-    v2 = v2 / np.linalg.norm(v2, axis=0)
-
-    # check if vectors are parallel or antiparallel
-    dot_product = np.sum(v1 * v2, axis=-1)
-    parallel_mask = np.abs(dot_product - 1) < tol
+    v1 = np.asarray(v1, dtype=float)
+    v2 = np.asarray(v2, dtype=float)
+    single = v1.ndim == 1 and v2.ndim == 1
+    v1, v2 = np.broadcast_arrays(np.atleast_2d(v1), np.atleast_2d(v2))
+    # normalise each vector (row)
+    v1 = v1 / np.linalg.norm(v1, axis=-1, keepdims=True)
+    v2 = v2 / np.linalg.norm(v2, axis=-1, keepdims=True)
+    dot_product = np.clip(np.sum(v1 * v2, axis=-1), -1.0, 1.0)
+    # quaternion [sin(th/2) n, cos(th/2)] is proportional to [v1 x v2, 1 + v1.v2]
+    quat = np.empty((v1.shape[0], 4))
+    quat[:, :3] = np.cross(v1, v2)
+    quat[:, 3] = 1.0 + dot_product
+    # antiparallel: rotate by pi about any axis perpendicular to v1
     antiparallel_mask = np.abs(dot_product + 1) < tol
-    ok_mask = np.logical_not(parallel_mask + antiparallel_mask, dtype=bool)
-    # initialise arrays
-    sin_th2 = np.full((len(v1), 1), np.nan)
-    cos_th2 = np.full_like(sin_th2, np.nan)
-    arg = np.full((len(v1), 4), np.nan)
-
-    def _construct_axes(a, b):
-        """helper function to construct the rotation axis"""
-        cross = np.cross(b, a, axis=-1)
-        cross /= np.linalg.norm(cross, axis=-1, keepdims=True)
-        cross = np.atleast_2d(cross)
-        return cross
-
-    # get the rotation axis for 'regular' pairs
-    v2_ok = v2 if v2.ndim == 1 else v2[ok_mask]
-    cross = _construct_axes(v2_ok, v1[ok_mask])
-    # get the rotation axis for antiparallel pairs
-    # we can rotate about any axis, so use the z-axis as a helper to construct
-    # the rotation basis from
-    cross_antiparallel = _construct_axes([0, 0, 1], v1[antiparallel_mask])
-    # get the angle to rotate through
-    half_theta = 0.5 * np.arccos(np.sum(v2_ok * v1[ok_mask], axis=-1))
-    sin_th2[ok_mask] = np.sin(half_theta)[:, np.newaxis]
-    cos_th2[ok_mask] = np.cos(half_theta)[:, np.newaxis]
-    arg[ok_mask, :-1] = sin_th2[ok_mask] * cross
-    arg[:, -1] = cos_th2.flatten()
-    arg[parallel_mask, :] = [0, 0, 0, 1]
-    arg[antiparallel_mask, :] = np.append(cross_antiparallel, 0)
-
-    # construct the quaternion
-    q = Rotation.from_quat(arg)
-    return q
+    if np.any(antiparallel_mask):
+        va = v1[antiparallel_mask]
+        helper = np.where(
+            (np.abs(va[:, 0]) < 0.9)[:, np.newaxis], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
+        )
+        axis = np.cross(va, helper)
+        quat[antiparallel_mask, :3] = axis / np.linalg.norm(
+            axis, axis=-1, keepdims=True
+        )
+        quat[antiparallel_mask, 3] = 0.0
+    # scipy normalises the quaternions; parallel vectors give the identity
+    q = Rotation.from_quat(quat)
+    return q[0] if single else q
 
 
 def fit_ellipse(x, y, subsample=None, rng=None):
     """
-    Fit an ellipse to some data use SVD.
+    Fit an ellipse to some data use SVD. The points are assumed to lie on the
+    ellipse perimeter (e.g. contour vertices), approximately uniformly in
+    angle.
 
     Parameters
     ----------
@@ -208,6 +198,7 @@ def fit_ellipse(x, y, subsample=None, rng=None):
         _logger.exception(
             "Input arrays must be 1-dimensional and of the same length!", exc_info=True
         )
+        raise
     N = len(x)
     centre = np.array([np.mean(x), np.mean(y)])
     x = x - centre[0]
@@ -228,7 +219,9 @@ def fit_ellipse(x, y, subsample=None, rng=None):
         )
         U[:, 1] *= -1
         Vh[1, :] *= -1
-    a, b = S / np.sqrt(max(1, N - 1))
+    # for points spread uniformly in angle around an ellipse, the variance along
+    # each principal axis is (semi-axis)^2 / 2, hence the factor sqrt(2)
+    a, b = np.sqrt(2) * S / np.sqrt(max(1, N - 1))
     if b > a:
         a, b = b, a
         U[:, [0, 1]] = U[:, [1, 0]]

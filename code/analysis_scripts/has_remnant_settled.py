@@ -61,7 +61,7 @@ def _helper(_snap, i):
     SL.debug(f"Reading snapshot {_snap.filename}")
     t = bgs.general.convert_gadget_time(_snap)
     # recentre
-    xcom = bgs.analysis.get_com_of_each_galaxy(_snap, method="ss", family="stars")
+    xcom = bgs.analysis.get_com_of_each_galaxy(_snap, family="stars")
     vcom = bgs.analysis.get_com_velocity_of_each_galaxy(_snap, xcom)
     xtrans = pygad.Translation(-list(xcom.values())[0])
     vtrans = pygad.Boost(-list(vcom.values())[0])

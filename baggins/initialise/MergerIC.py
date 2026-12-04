@@ -11,9 +11,7 @@ from baggins.utils import (
     read_parameters,
     write_calculated_parameters,
 )
-from baggins.analysis import (
-    basic_snapshot_centring,
-)
+from baggins.analysis.analyse_snap import basic_snapshot_centring
 from baggins.mathematics import radial_separation
 
 __all__ = ["MergerIC", "CircularInfallSystem"]
@@ -73,7 +71,8 @@ class MergerIC:
         write_calculated_parameters(self._calc_quants, self.paramfile)
 
     def _calculate_input_orbital_quantities(self):
-        oppars = self.parameters["orbital_properties"]
+        # copy: a0 is replaced by a float below, which broke repeated calls
+        oppars = dict(self.parameters["orbital_properties"])
 
         # determine the radial units
         def _get_virial_radius():

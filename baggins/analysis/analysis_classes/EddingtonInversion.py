@@ -2,6 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from scipy.interpolate import UnivariateSpline
 from scipy.interpolate import interp1d
+from scipy.integrate import trapezoid
 
 __all__ = ["EddingtonInversion"]
 
@@ -184,14 +185,12 @@ class EddingtonInversion:
         # Stage B: build mean Psi(r) per shell, then resample rho onto Psi grid
         # ------------------------------------------------------------------
         # Mean potential in each radial shell (mass-weighted for robustness).
+        # (vectorised; bins match np.histogram, i.e. the last bin is closed)
+        bin_idx = np.clip(np.digitize(r, r_bin_edges) - 1, 0, n_bins - 1)
+        w_sum = np.bincount(bin_idx, weights=mass, minlength=n_bins)
+        wpsi_sum = np.bincount(bin_idx, weights=mass * psi, minlength=n_bins)
         psi_mean = np.zeros(n_bins)
-        for i in range(n_bins):
-            mask = (r >= r_bin_edges[i]) & (r < r_bin_edges[i + 1])
-            if mask.sum() == 0:
-                continue
-            w = mass[mask]
-            psi_mean[i] = np.average(psi[mask], weights=w)
-        # print(np.unique(psi_mean))
+        np.divide(wpsi_sum, w_sum, out=psi_mean, where=w_sum > 0)
 
         # Psi increases inward (high Psi = deep potential well = small r).
         # Ensure the Psi(r_mid) relation is monotone by sorting on Psi.
@@ -320,7 +319,7 @@ class EddingtonInversion:
             weights = 1.0 / np.sqrt(E_j - psi_k)
             # Avoid integrating the last point where denominator -> 0;
             # handle it analytically: 2 * g(E) * sqrt(dpsi).
-            interior = np.trapz(g_k * weights, psi_k) if j > 1 else 0.0
+            interior = trapezoid(g_k * weights, psi_k) if j > 1 else 0.0
             # Analytic singular cap for the last sub-interval [Psi_{j-1}, Psi_j].
             singular_cap = 2.0 * d2rho[j] * np.sqrt(dpsi)
             abel[j] = interior + singular_cap
@@ -334,9 +333,15 @@ class EddingtonInversion:
         # Enforce physical constraint: f(E) >= 0.
         self._f_grid = np.maximum(self._f_grid, 0.0)
 
-        # Build interpolator for arbitrary E queries.
+        # Build interpolator for arbitrary E queries: 0 for unbound energies,
+        # but hold the last value for E beyond the grid (the most bound
+        # particles, as the grid ends at the innermost shell's mean Psi)
         self._f_interp = interp1d(
-            psi_grid, self._f_grid, kind="linear", bounds_error=False, fill_value=0.0
+            psi_grid,
+            self._f_grid,
+            kind="linear",
+            bounds_error=False,
+            fill_value=(0.0, self._f_grid[-1]),
         )
 
         return self._psi_grid, self._f_grid
@@ -409,7 +414,7 @@ class EddingtonInversion:
             E_j = psi_j - 0.5 * v**2
             f_v = self._f_interp(E_j)
             integrand = 4.0 * np.pi * f_v * v**2
-            rho_recon[j] = np.trapz(integrand, v)
+            rho_recon[j] = trapezoid(integrand, v)
 
         return psi_grid, rho_grid, rho_recon
 
@@ -451,7 +456,7 @@ class EddingtonInversion:
         kwargs.setdefault("marker", ".")
         if ax is None:
             _, ax = plt.subplots()
-        ax.plot(self.compute_energies(), f, ls="", marker=".")
+        ax.plot(self.compute_energies(), f, **kwargs)
         ylim = ax.get_ylim()
         # ax.axhspan(ymin=ylim[0], ymax=minf/5, fc="gray", alpha=0.3)
         ax.set_ylim(*ylim)

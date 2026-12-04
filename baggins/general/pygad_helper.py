@@ -112,29 +112,39 @@ def snap_num_for_time(snaplist, time_to_find, units="Myr", method="floor"):
     if method not in ["floor", "ceil", "nearest"]:
         raise ValueError("method must be one of 'floor', 'ceil', or 'nearest'.")
     assert isinstance(time_to_find, (float, int, pygad.UnitArr))
-    for ind, this_snap in enumerate(snaplist):
-        # TODO more efficient to read directly from hdf5 instead of loading snapshot?
-        snap = pygad.Snapshot(this_snap, physical=True)
-        this_time = convert_gadget_time(snap, new_unit=units)
-        snap.delete_blocks()
-        pygad.gc_full_collect()
-        del snap
-        if ind == 0:
-            prev_time = this_time
-            continue
-        if time_to_find < this_time:
-            if method == "floor":
-                idx = ind - 1
-            elif method == "ceil":
-                idx = ind
-            else:
-                if this_time - time_to_find > time_to_find - prev_time:
-                    idx = ind - 1  # closest snap is the one before
-                else:
-                    idx = ind  # closest snap is the one after
-            break
-        prev_time = this_time
-    else:
-        idx = len(snaplist) - 1
+    N = len(snaplist)
+    _times = {}
+
+    def _time(i):
+        # load (and cache) a snapshot's time only when needed
+        if i not in _times:
+            snap = pygad.Snapshot(snaplist[i], physical=True)
+            _times[i] = convert_gadget_time(snap, new_unit=units)
+            del snap
+        return _times[i]
+
+    # snapshot times are monotonic, so bisect for the first index >= 1 with
+    # time_to_find < time (same result as the previous linear scan, but only
+    # O(log N) snapshots are opened)
+    lo, hi = 1, N
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if time_to_find < _time(mid):
+            hi = mid
+        else:
+            lo = mid + 1
+    ind = lo
+    if ind >= N:
         _logger.warning("Returning the final snapshot in the list!")
+        return N - 1
+    if method == "floor":
+        idx = ind - 1
+    elif method == "ceil":
+        idx = ind
+    else:
+        if _time(ind) - time_to_find > time_to_find - _time(ind - 1):
+            idx = ind - 1  # closest snap is the one before
+        else:
+            idx = ind  # closest snap is the one after
+    pygad.gc_full_collect()
     return idx

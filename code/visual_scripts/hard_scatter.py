@@ -118,7 +118,7 @@ class HardScatter:
         # uncomment to see frame number
         # self.ax["B"].set_title(i)
         self.fig.suptitle(
-            f"$e_0=0.90$, $t={self.bhA1.t[i]:>5.2f} \,\mathrm{{Myr}}$",
+            rf"$e_0=0.90$, $t={self.bhA1.t[i]:>5.2f} \,\mathrm{{Myr}}$",
             fontsize="x-large",
         )
         for j, bh in enumerate((self.bhA1, self.bhA2, self.bhB1, self.bhB2)):

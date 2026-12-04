@@ -149,8 +149,8 @@ def Girelli20(sm, hm=[1e10, 1e15], z=0, plotting=False, numPoints=1000):
 
 def Moster10(sm, hm=[1e10, 1e15], z=0, plotting=False, numPoints=1000):
     """
-    Define the halo-stellar mass relation from Girelli+20. Uses the same form
-    as the Moster+10 relation, so the helper function _moster10 is called.
+    Define the halo-stellar mass relation from Moster+10 (helper function
+    _moster10).
     https://ui.adsabs.harvard.edu/abs/2010ApJ...710..903M/abstract
 
     Parameters

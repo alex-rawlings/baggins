@@ -44,9 +44,10 @@ class HMQuantitiesBinary(HMQuantitiesBinaryData, HMQuantitiesSingle):
         merger_id : str
             ID tag for the merger family
         """
-        HMQuantitiesBinaryData().__init__()
-        HMQuantitiesSingle().__init__(
-            parameter_file, merger_file, data_directory, merger_id
+        # initialise self (previously throwaway instances were initialised).
+        # HMQuantitiesSingle.__init__ chains to HMQuantitiesSingleData via super()
+        HMQuantitiesSingle.__init__(
+            self, parameter_file, merger_file, data_directory, merger_id
         )
 
         # predefined variables that we will loop through in the snapshots
@@ -57,7 +58,7 @@ class HMQuantitiesBinary(HMQuantitiesBinaryData, HMQuantitiesSingle):
 
         # #------------------- Determine binary quantities -------------------##
 
-        bh1, bh2, merged = get_bound_binary(self.ketju_file)
+        bh1, bh2 = get_bound_binary(self.ketju_file)
         orbit_pars = ketjugw.orbital_parameters(bh1, bh2)
         bh1_pb, bh2_pb, bound_state = get_binary_before_bound(self.ketju_file)
 
@@ -124,8 +125,13 @@ class HMQuantitiesBinary(HMQuantitiesBinaryData, HMQuantitiesSingle):
             self._snapshot_quantities_single(snap, t)
 
             # semimajor axis of binary at time of snapshot
-            if not determine_if_merged(snap)[0]:
-                idx = self.get_idx_in_vec(t, self.binary_time)
+            # idx_finder() returns (status, idx), not an index
+            status, idx = (
+                (False, None)
+                if determine_if_merged(snap)[0]
+                else self.idx_finder(t, self.binary_time)
+            )
+            if status:
                 self.semimajor_axis_of_snapshot.append(self.semimajor_axis[idx])
             else:
                 self.semimajor_axis_of_snapshot.append(np.array([np.nan]))

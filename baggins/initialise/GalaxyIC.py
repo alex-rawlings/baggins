@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import merger_ic_generator as mg
 import pygad
 from baggins.env_config import TMPDIRs, _cmlogger, date_format
-from baggins.analysis import (
+from baggins.analysis.analyse_snap import (
     projected_quantities,
     velocity_anisotropy,
     inner_DM_fraction,
@@ -50,6 +50,11 @@ bh_spin_models = dict(
 )
 
 MSUN_TO_GADGET = 1e-10
+
+
+def _zorder_above(eb):
+    # draw above the literature errorbars, if they were plotted
+    return 3 if eb is None else eb.lines[0].get_zorder() + 0.2
 
 
 def convert_msun_to_gadget(d):
@@ -422,7 +427,7 @@ class GalaxyIC:
             log_stellar_mass,
             np.log10(snap.bh["mass"]),
             **self.marker_kwargs,
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
         )
         ax[1].legend(loc="upper left")
 
@@ -490,6 +495,9 @@ class GalaxyIC:
             bulgesigmaData2 = LiteratureTables.load_veale_2018_data()
         else:
             need_obs_comp = False
+        # `eb` (literature errorbars) only exists when the literature data are
+        # plotted (NameError before when an axis was passed in)
+        eb = None
 
         # density profiles
         radial_bin_edges = dict(
@@ -518,13 +526,15 @@ class GalaxyIC:
         )
         eff_rads = list(eff_rad.values())[0]
         eff_rad = np.nanmedian(eff_rads)
-        vsig2_Re = quantiles_relative_to_median(list(vsig2_Re.values())[0])
         self._calc_quants["kinematics"]["projected_half_mass_radius"] = {
             "unit": "kpc",
             "value": float(eff_rad),
         }
-        # use an unbiased estimator of standard deviation
-        LOS_sigma = [np.sqrt(x) for x in vsig2_Re]
+        # quantiles of sigma itself (sqrt of the sigma^2 quantile offsets is
+        # not the offset in sigma)
+        LOS_sigma = quantiles_relative_to_median(
+            np.sqrt(np.asarray(list(vsig2_Re.values())[0]))
+        )
         self._calc_quants["kinematics"]["LOS_velocity_dispersion"] = {
             "unit": "km/s",
             "value": float(LOS_sigma[0]),
@@ -575,7 +585,7 @@ class GalaxyIC:
         ax["C"].plot(
             hmr,
             stellar_mass,
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
             **self.marker_kwargs,
         )
         ax["C"].legend()
@@ -602,7 +612,7 @@ class GalaxyIC:
         ax["D"].plot(
             stellar_mass,
             idmf,
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
             **self.marker_kwargs,
         )
         ax["D"].legend(loc="upper left")
@@ -643,7 +653,7 @@ class GalaxyIC:
                 LOS_sigma[0],
                 snap.bh["mass"],
                 xerr=LOS_sigma[1],
-                zorder=eb.lines[0].get_zorder() + 0.2,
+                zorder=_zorder_above(eb),
                 **self.marker_kwargs,
             )
             ax["F"].legend()
@@ -701,7 +711,7 @@ class GalaxyIC:
             stellar_mass,
             LOS_sigma[0],
             yerr=LOS_sigma[1],
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
             **self.marker_kwargs,
         )
         ax["H"].set_xscale("log")

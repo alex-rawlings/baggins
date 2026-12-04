@@ -377,20 +377,22 @@ class VkickApocentreGP(_GPBase):
             fig = ax.get_figure()
         if levels is None:
             levels = self._default_hdi_levels
-        levels.sort(reverse=True)
-        cmapper = self._make_default_hdi_colours(levels)
+        # sorted copy (sorting in place modified the shared defaults)
+        levels = sorted(levels, reverse=True)
+        # _make_default_hdi_colours() does not exist; levels are fractions
+        cmapper = self.hdi_col_mapper
         for lev in levels:
             _logger.debug(f"Fitting level {lev}")
             plot_hdi(
                 self.stan_data["x_OOS"],
                 theta,
-                hdi_prob=lev / 100,
+                hdi_prob=lev,
                 ax=ax,
                 plot_kwargs={"c": cmapper.get_colour(lev)},
                 fill_kwargs={
                     "color": cmapper.get_colour(lev),
                     "alpha": 0.8,
-                    "label": f"{lev}% HDI",
+                    "label": f"{lev*100:.0f}% HDI",
                     "edgecolor": None,
                 },
                 smooth=True,
