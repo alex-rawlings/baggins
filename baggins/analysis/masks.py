@@ -19,7 +19,7 @@ def get_id_mask(snap, bhid, family="stars"):
     galaxy 1 IDs --> galaxy 2 IDs
     To obtain a mask of all particles in a system, the routine can be run
     for each particle family, and the masks combined as e.g.:
-    all_id_mask = star_id_mask & dm_id_mask & bh_id_mask
+    all_id_mask = star_id_mask | dm_id_mask | bh_id_mask
     #TODO should this be a separate method??
 
     Parameters
@@ -87,10 +87,12 @@ def get_all_id_masks(snap, family="stars"):
     for i, idx in enumerate(snap.bh["ID"]):
         if family == "all":
             _ids = []
-            for fam in ["stars", "dm", "gas"]:
+            # "gas" is rejected by get_id_mask(), so it always raised before
+            for fam in ["stars", "dm"]:
                 try:
                     _ids.extend(get_id_mask(snap, idx, family=fam).IDs)
                 except AttributeError:
+                    # family not present in this snapshot
                     continue
             masks[idx] = pygad.IDMask(_ids)
         else:
@@ -127,10 +129,13 @@ def get_radial_mask(radius, centre=None, id_mask=None):
     """
     if centre is None:
         centre = pygad.UnitArr([0, 0, 0], "kpc")
-    if isinstance(radius, int) or isinstance(radius, float):
-        # option 1: in a ball
-        mask = pygad.BallMask(pygad.UnitQty(radius, "kpc"), centre)
-    elif isinstance(radius, tuple):
+    if isinstance(radius, pygad.UnitArr) and np.ndim(radius) == 0:
+        # option 1a: a ball with a radius that already has units
+        mask = pygad.BallMask(radius, centre)
+    elif np.ndim(radius) == 0 and np.isreal(radius):
+        # option 1b: in a ball (also accepts numpy scalars)
+        mask = pygad.BallMask(pygad.UnitQty(float(radius), "kpc"), centre)
+    elif isinstance(radius, (tuple, list)):
         # option 2: a shell
         assert radius[1] > radius[0] and len(radius) == 2
         outer_mask = pygad.BallMask(pygad.UnitQty(radius[1], "kpc"), centre)
@@ -193,11 +198,11 @@ def get_all_radial_masks(snap, radius, centre=None, id_masks=None, family="stars
         # radial position defined from CoM dict, where keys are the BH ID
         for k in centre.keys():
             assert k in snap.bh["ID"]
-    elif centre == "bh":
+    elif isinstance(centre, str) and centre == "bh":
         # radial position defined from the BH
         centre = dict()
         for idx in snap.bh["ID"]:
-            centre[idx] = snap.bh["pos"][snap.bh["ID"] == idx, :]
+            centre[idx] = snap.bh["pos"][snap.bh["ID"] == idx, :][0]
     else:
         raise ValueError('parameter <centre> must be one of None, dict, or "bh"!')
     if id_masks is None:
@@ -207,9 +212,8 @@ def get_all_radial_masks(snap, radius, centre=None, id_masks=None, family="stars
             id_masks[idx] = pygad.IDMask(subsnap["ID"])
     masks = dict()
     for i, idx in enumerate(centre.keys()):
-        masks[idx] = get_radial_mask(
-            subsnap, radius=radius, centre=centre[idx], id_mask=id_masks[idx]
-        )
+        # subsnap was passed positionally as `radius` before (TypeError)
+        masks[idx] = get_radial_mask(radius, centre=centre[idx], id_mask=id_masks[idx])
     snap.delete_blocks()
     return masks
 
@@ -251,10 +255,11 @@ def binding_energy_mask_generator(snap, energy=None, id_mask=None, family=None):
     if family is not None:
         assert family in ["stars", "dm", "bh"]
         snap = getattr(snap, family)
-    # determine binding energy of each particle
+    # determine binding energy of each particle (factor 1/2 in the kinetic
+    # term was missing; consistent with analyse_snap.binding_energy())
     binding_energy = (
         -snap["mass"] * snap["pot"]
-        - snap["mass"] * pygad.utils.geo.dist(snap["vel"]) ** 2
+        - 0.5 * snap["mass"] * pygad.utils.geo.dist(snap["vel"]) ** 2
     )
     # set up default energy binning
     if energy is None:
@@ -263,7 +268,7 @@ def binding_energy_mask_generator(snap, energy=None, id_mask=None, family=None):
         temp_e = np.geomspace(lowerq, upperq, 21)
         energy = list(zip(temp_e[:-1], temp_e[1:]))
     # now determine if we use a ball or a shell
-    if isinstance(energy[0], (int, float)):
+    if np.ndim(energy[0]) == 0:
         # option 1: ball
         for e in energy:
             bool_mask = binding_energy < e
@@ -271,7 +276,7 @@ def binding_energy_mask_generator(snap, energy=None, id_mask=None, family=None):
             if id_mask is not None:
                 mask = mask & id_mask
             yield (mask, energy, str(binding_energy.units).strip("[]"))
-    elif isinstance(energy[0], (list, tuple)):
+    elif np.ndim(energy[0]) == 1:
         # option 2: shell
         for e1e2 in energy:
             assert (
@@ -301,7 +306,8 @@ def get_cylindrical_mask(R, proj=2, length=None, centre=None):
     proj : int, optional
         axis along which the long side of the cylinder is, by default 2
     length : float, optional
-        height of cylinder, by default None
+        half-height of cylinder (measured from the centre along `proj`), by
+        default None (infinite)
     centre : array-like, optional
         centre of mask, by default None
 
@@ -311,15 +317,24 @@ def get_cylindrical_mask(R, proj=2, length=None, centre=None):
         mask that can be parsed to snapshots
     """
     xy = list(set({0, 1, 2}).difference({proj}))
+    zc = 0.0
     if centre is None:
-        centre = [0, 0]
-    elif len(centre) == 3:
-        centre = centre[xy]
+        centre = [0.0, 0.0]
     else:
-        assert len(centre) == 2
+        # plain floats, so the expression string has no units/brackets
+        centre = np.asarray(centre, dtype=float).ravel()
+        if len(centre) == 3:
+            zc = centre[proj]
+            centre = centre[xy]
+        else:
+            assert len(centre) == 2
+    if isinstance(R, pygad.UnitArr):
+        # positions of physical snapshots are in kpc
+        R = pygad.UnitScalar(float(R), units=R.units).in_units_of("kpc")
+    R = float(R)
     mask = pygad.ExprMask(
         f"sqrt((pos[:,{xy[0]}]-{centre[0]})**2 + (pos[:,{xy[1]}]-{centre[1]})**2)<{R}"
     )
     if length is not None:
-        mask = mask & pygad.ExprMask(f"abs(pos[:,{proj}])<{length}")
+        mask = mask & pygad.ExprMask(f"abs(pos[:,{proj}]-{zc})<{float(length)}")
     return mask

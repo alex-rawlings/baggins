@@ -19,13 +19,13 @@ marker_kwargs = {"zorder": 10, "edgecolor": "k", "linewidth": 0.5}
 
 # read in literature data
 # BH - Bulge relation
-bh_data = bgs.literature.LiteratureTables("sahu_2020")
+bh_data = bgs.literature.LiteratureTables.load_sahu_2020_data()
 
 # BH - sigma relation
-BHsigmaData = bgs.literature.LiteratureTables("vdBosch_2016")
+BHsigmaData = bgs.literature.LiteratureTables.load_vdBosch_2016_data()
 
 # inner DM data
-fDMData = bgs.literature.LiteratureTables("jin_2020")
+fDMData = bgs.literature.LiteratureTables.load_jin_2020_data()
 
 
 cols = bgs.plotting.mplColours()
@@ -40,19 +40,19 @@ ax1.set_ylim(7.2, 11)
 ax1.set_xlabel(r"log(M$_\mathrm{bulge}$/M$_\odot$)")
 ax1.set_ylabel(r"log(M$_\bullet$/M$_\odot$)")
 bh_data.scatter(
-    "logM*_sph",
-    "logMbh",
-    xerr="logM*_sph_ERR",
-    yerr="logMbh_ERR",
+    "log_M*_sph",
+    "log_Mbh",
+    xerr="log_M*_sph_ERR",
+    yerr="log_Mbh_ERR",
     ax=ax1,
     mask=bh_data.table.loc[:, "Cored"],
     label="Cored",
 )
 bh_data.scatter(
-    "logM*_sph",
-    "logMbh",
-    xerr="logM*_sph_ERR",
-    yerr="logMbh_ERR",
+    "log_M*_sph",
+    "log_Mbh",
+    xerr="log_M*_sph_ERR",
+    yerr="log_Mbh_ERR",
     ax=ax1,
     mask=~bh_data.table.loc[:, "Cored"],
     scatter_kwargs={"marker": "s"},
@@ -64,8 +64,8 @@ ax1.plot(logmstar_seq, bgs.literature.Sahu19(logmstar_seq), c="k", alpha=0.4)
 # ax1.set_title("Bulge - BH Mass", fontsize="small")
 
 BHsigmaData.scatter(
-    "logsigma",
-    "logBHMass",
+    "log_sigma",
+    "log_BHMass",
     xerr="e_logsigma",
     yerr=("e_logBHMass", "E_logBHMass"),
     ax=ax2,
@@ -82,12 +82,12 @@ ax2.set_ylabel(r"log(M$_\bullet$/M$_\odot$)")
 # ax2.set_title("BH Mass - Stellar Dispersion", fontsize="small")
 
 binned_fdm = scipy.stats.binned_statistic(
-    fDMData.table.loc[:, "log(M*/Msun)"],
+    fDMData.table.loc[:, "log_M*"],
     values=fDMData.table.loc[:, "f_DM"],
     bins=5,
     statistic="median",
 )
-fDMData.scatter("log(M*/Msun)", "f_DM", ax=ax3)
+fDMData.scatter("log_M*", "f_DM", ax=ax3)
 fdm_radii = bgs.mathematics.get_histogram_bin_centres(binned_fdm[1])
 ax3.plot(fdm_radii, binned_fdm[0], "-x", c="k", label="Median")
 ax3.set_xlabel(r"log(M$_*$/M$_\odot$)")

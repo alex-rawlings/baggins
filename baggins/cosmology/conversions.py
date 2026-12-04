@@ -3,7 +3,7 @@ import scipy.constants
 import scipy.optimize
 from baggins.cosmology.cosmology import cosmology_pars, luminosity_distance
 
-__all__ = ["time2z"]
+__all__ = ["time2z", "convert_lum_dist_2_z"]
 
 
 def time2z(t, H0=100 * cosmology_pars["h"], pres=False):
@@ -36,7 +36,6 @@ def time2z(t, H0=100 * cosmology_pars["h"], pres=False):
     return np.sqrt(2 / (H0 * t) - 1) - 1
 
 
-# TODO: conversions for luminosity distance -> redshift
 def convert_lum_dist_2_z(lum_dist, cosmology=cosmology_pars):
     """
     Convert luminosity distance to redshift using the bisection method
@@ -46,20 +45,22 @@ def convert_lum_dist_2_z(lum_dist, cosmology=cosmology_pars):
     lum_dist : float
         luminosity distance in kpc
     cosmology : dict
-        cosmology parameters
+        cosmology parameters (only 'zeq' is used, as the upper search bound;
+        distances use the module cosmology)
 
     Returns
     -------
     estimated redshift
     """
+
+    # luminosity_distance() takes a unit, not a cosmology dict
+    def _f(z):
+        return lum_dist - luminosity_distance(z, "kpc").value
+
     try:
         # assume in most cases we'll be dealing with modest redshifts
         # so set an aggressive upper limit
-        return scipy.optimize.bisect(
-            lambda z: lum_dist - luminosity_distance(z, cosmology), 0, 10
-        )
+        return scipy.optimize.bisect(_f, 0, 10)
     except ValueError:
         # we are dealing with a higher redshift
-        return scipy.optimize.bisect(
-            lambda z: lum_dist - luminosity_distance(z, cosmology), 0, cosmology["zeq"]
-        )
+        return scipy.optimize.bisect(_f, 0, cosmology["zeq"])

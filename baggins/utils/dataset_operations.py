@@ -75,7 +75,9 @@ def convert_log_error(df, mean_col, err_col, err_col2=None):
     err_col2 : str, optional
         column with upper log error value, by default None
     """
-    _col = err_col.lstrip("log").lstrip("_").rstrip("_ERR")
+    # name the new columns after the (de-logged) mean column; str.lstrip/rstrip
+    # strip character sets, which mangled names like "logRE_ERR"
+    _col = mean_col.removeprefix("log").lstrip("_")
     df.insert(len(df.columns), f"{_col}_err", 10 ** (df[mean_col] - df[err_col]))
     df.insert(
         len(df.columns),

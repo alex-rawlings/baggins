@@ -1,1 +1,1 @@
-from visualisation.animation import *  # noqa
+from baggins.visualisation.animation import *  # noqa

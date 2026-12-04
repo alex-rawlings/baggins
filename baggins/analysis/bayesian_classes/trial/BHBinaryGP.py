@@ -124,20 +124,22 @@ class BHBinaryGP(_GPBase):
         dadt_stellar = dadt_total - dadt_gw
         if levels is None:
             levels = self._default_hdi_levels
-        levels.sort(reverse=True)
-        cmapper = self._make_default_hdi_colours(levels)
+        # sorted copy; levels are fractions; _make_default_hdi_colours() does
+        # not exist
+        levels = sorted(levels, reverse=True)
+        cmapper = self.hdi_col_mapper
         for lev in levels:
             _logger.debug(f"Fitting level {lev}")
             plot_hdi(
                 dadt_gw,
                 dadt_stellar,
-                hdi_prob=lev / 100,
+                hdi_prob=lev,
                 ax=ax,
                 plot_kwargs={"c": cmapper.get_colour(lev)},
                 fill_kwargs={
                     "color": cmapper.get_colour(lev),
                     "alpha": 0.8,
-                    "label": f"{lev}% HDI",
+                    "label": f"{lev*100:.0f}% HDI",
                     "edgecolor": None,
                 },
                 smooth=True,

@@ -158,7 +158,8 @@ class HMQuantitiesSingle(HMQuantitiesSingleData):
         self.analysed_snapshots.append(s.filename)
         _logger.debug(f"Reading: {s.filename}")
         # get the centre
-        _xcom = get_com_of_each_galaxy(s, method="ss", family="stars")
+        # (a `method` kwarg was forwarded to shrinking_sphere and raised)
+        _xcom = get_com_of_each_galaxy(s, family="stars")
         bh_id = get_massive_bh_ID(s.bh)
         xcom = _xcom[bh_id]
         vcom = get_com_velocity_of_each_galaxy(s, _xcom)[bh_id]

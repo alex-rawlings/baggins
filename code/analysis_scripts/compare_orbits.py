@@ -93,9 +93,8 @@ for ind1, ld in enumerate(args.loopdir):
             for bhid in snap.bh["ID"]:
                 xcom_dict[ld][bhid] = np.full((len(snap_files), 3), np.nan)
         time_dict[ld][ind2] = bgs.general.convert_gadget_time(snap)
-        this_xcom = bgs.analysis.get_com_of_each_galaxy(
-            snap, method="ss", masks=id_masks["stars"], verbose=args.verbose
-        )
+        # `method`/`verbose` are no longer arguments; the mask kwarg is `mask`
+        this_xcom = bgs.analysis.get_com_of_each_galaxy(snap, mask=id_masks["stars"])
         for k in this_xcom.keys():
             xcom_dict[ld][k][ind2, :] = this_xcom[k]
 

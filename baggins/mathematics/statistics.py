@@ -1,9 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import scipy.stats
-from tqdm.dask import TqdmCallback
-from tqdm import trange
-import dask
+from tqdm import tqdm, trange
 from baggins.env_config import _cmlogger
 
 
@@ -72,6 +70,7 @@ def quantiles_relative_to_median(x, lower=0.25, upper=0.75, axis=-1):
             f"Lower quantile {lower} must be less than 0.5 Upper quantile {upper} must be greater than 0.5",
             exc_info=True,
         )
+        raise
     lo = m - np.nanquantile(x, lower, axis=axis)
     up = np.nanquantile(x, upper, axis=axis) - m
     # convert to shape convenient for plotting with pyplot.errorbar
@@ -198,6 +197,7 @@ def permutation_sample_test(data1, data2, number_resamples=1e4, rng=None):
         assert len(data1.shape) == len(data2.shape) == 1
     except AssertionError:
         _logger.exception("Data must be 1 dimensional!", exc_info=True)
+        raise
     number_resamples = int(number_resamples)
     if rng is None:
         rng = np.random.default_rng()
@@ -212,16 +212,11 @@ def permutation_sample_test(data1, data2, number_resamples=1e4, rng=None):
     group = np.full(n + m, 1, dtype=bool)
     group[n:] = 0
     tstat = tstatfun(group)
-    data.sort()
     bootstrap_stat = np.full(number_resamples, np.nan)
 
-    for i in range(number_resamples):
-        print(
-            f"Shuffling {i/(number_resamples-1)*100:.1f}% complete           ", end="\r"
-        )
-        shuffled_groups = rng.choice(group, group.shape[0], replace=False)
-        bootstrap_stat[i] = tstatfun(shuffled_groups)
-    _logger.info("Permutations complete                                ")
+    for i in trange(number_resamples, desc="Shuffling"):
+        bootstrap_stat[i] = tstatfun(rng.permutation(group))
+    _logger.info("Permutations complete")
     return 2 * min(
         np.nanmean(bootstrap_stat < tstat), np.nanmean(bootstrap_stat > tstat)
     )
@@ -264,6 +259,8 @@ def stat_interval(x, y, itype="conf", conf_lev=0.68):
         )
         raise
     # clean data
+    x = np.asarray(x)
+    y = np.asarray(y)
     mask = np.logical_and(np.isfinite(x), np.isfinite(y))
     x = x[mask]
     y = y[mask]
@@ -271,13 +268,16 @@ def stat_interval(x, y, itype="conf", conf_lev=0.68):
     x_avg = np.mean(x)
     Sxx = np.sum((x - x_avg) ** 2)
     n = len(x)
-    # determine the t_{alpha/2} statistic
-    tstat = scipy.stats.t.ppf((1 - conf_lev) / 2, n - 2)
+    # upper t_{alpha/2} quantile (positive, so the half-width is positive)
+    tstat = scipy.stats.t.ppf(1 - (1 - conf_lev) / 2, n - 2)
+    # residual standard error of the linear regression (not std(y))
+    slope, intercept = np.polyfit(x, y, deg=1)
+    s_res = np.sqrt(np.sum((y - (slope * x + intercept)) ** 2) / (n - 2))
     # and below this is the part from the error estimate
     if itype == "conf":
-        return lambda u: tstat * np.std(y) * np.sqrt(1 / n + (u - x_avg) ** 2 / Sxx)
+        return lambda u: tstat * s_res * np.sqrt(1 / n + (u - x_avg) ** 2 / Sxx)
     else:
-        return lambda u: tstat * np.std(y) * np.sqrt(1 + 1 / n + (u - x_avg) ** 2 / Sxx)
+        return lambda u: tstat * s_res * np.sqrt(1 + 1 / n + (u - x_avg) ** 2 / Sxx)
 
 
 def uniform_sample_sphere(n, rng=None):
@@ -431,7 +431,8 @@ class EmpiricalCDF:
         except AssertionError:
             _logger.exception("Quantiles must be in [0, 1]", exc_info=True)
             raise
-        return np.nanquantile(self.x, q)
+        # weighted inverse of cdf() (previously ignored the weights)
+        return np.interp(q, self.cdf_vals, self.x)
 
     def sf(self, x_val):
         """
@@ -487,20 +488,14 @@ class EmpiricalCDF:
             list of bootstrapped ECDFs
         """
         rng = np.random.default_rng(random_state)
-        boot_ecdfs = []
         alpha = self.weights_raw / self.weights_raw.sum() * len(self.weights_raw)
-
-        @dask.delayed
-        def _dask_helper():
-            # use Dirichlet distribution to sample new weights
-            new_weights = rng.dirichlet(alpha)
-            return EmpiricalCDF(self.x_raw, new_weights)
-
-        for _ in trange(n_bootstraps, desc="Initialising bootstrap"):
-            boot_ecdfs.append(_dask_helper())
-        with TqdmCallback(desc="Bootstrapping ECDF"):
-            boot_ecdfs = dask.compute(*boot_ecdfs)
-        return boot_ecdfs
+        # a single Generator is not thread safe, so draw all Dirichlet weights
+        # up front instead of inside dask threads
+        new_weights = rng.dirichlet(alpha, size=n_bootstraps)
+        return [
+            EmpiricalCDF(self.x_raw, w)
+            for w in tqdm(new_weights, desc="Bootstrapping ECDF")
+        ]
 
     def plot(
         self,

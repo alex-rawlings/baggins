@@ -322,8 +322,9 @@ def get_surface_brightness(
         + K_correction
     )
 
-    # now convert to absolute magnitude
-    abs_mag = app_mag - K_correction - r_per_10pc
+    # now convert to absolute magnitude: the distance modulus is
+    # 5 log10(d / 10 pc), not the linear ratio subtracted before
+    abs_mag = app_mag - K_correction - 5 * np.log10(r_per_10pc)
 
     _logger.debug(f"App. magnitude is {app_mag:.2f}")
     return {"abs_mag": abs_mag, "app_mag": app_mag}

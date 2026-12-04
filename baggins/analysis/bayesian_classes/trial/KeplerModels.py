@@ -29,7 +29,7 @@ class _KeplerModelBase(HierarchicalModel_1D):
         ]
         self._folded_qtys_posterior = [f"{v}_posterior" for v in self._folded_qtys]
         self._latent_qtys = ["a_hard", "e_hard", "a_err", "e_err"]
-        self._latent_qtys_labs = [r"$a_\mathrm{h}/\mathrm{pc}$", "$e_\mathrm{h}$"]
+        self._latent_qtys_labs = [r"$a_\mathrm{h}/\mathrm{pc}$", r"$e_\mathrm{h}$"]
         self._labeller_latent = MapLabeller(
             dict(zip(self._latent_qtys, self._latent_qtys_labs))
         )

@@ -154,7 +154,7 @@ class Trajectory_Langrangian:
                     break
         else:
             self.fig.suptitle(
-                f"$t = {self.bh.t[i-self._zoom_count]:>6.0f}\,\mathrm{{Myr}}$",
+                rf"$t = {self.bh.t[i-self._zoom_count]:>6.0f}\,\mathrm{{Myr}}$",
                 fontsize="x-large",
             )
             self.xdata[0].append(self.bh.x[i - self._zoom_count, 0])

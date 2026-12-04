@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import merger_ic_generator as mg
 import pygad
 from baggins.env_config import TMPDIRs, _cmlogger, date_format
-from baggins.analysis import (
+from baggins.analysis.analyse_snap import (
     projected_quantities,
     velocity_anisotropy,
     inner_DM_fraction,
@@ -52,6 +52,11 @@ bh_spin_models = dict(
 MSUN_TO_GADGET = 1e-10
 
 
+def _zorder_above(eb):
+    # draw above the literature errorbars, if they were plotted
+    return 3 if eb is None else eb.lines[0].get_zorder() + 0.2
+
+
 def convert_msun_to_gadget(d):
     for k in ("mass", "particle_mass"):
         if k in d.keys():
@@ -76,6 +81,7 @@ class GalaxyIC:
         except KeyError:
             _logger.warning("No random seed set")
             self._rng = np.random.default_rng()
+        self._set_up_complete = False
         self.components = []
         self.anisotropy_radius = None
         self._stellar_mass = None
@@ -96,8 +102,16 @@ class GalaxyIC:
             "zorder": 0.5,
         }
 
+    @property
+    def families(self):
+        return set([c.particle_type.name for c in self.components])
+
     def _set_up(self):
         # set up components
+        if self._set_up_complete:
+            # prevent appending multiple copies of components if this method is
+            # called multiple times
+            return
         # stars
         try:
             star_pars = copy(self.pars["stars"])
@@ -183,6 +197,7 @@ class GalaxyIC:
                 self.components.append(c)
         except KeyError:
             _logger.warning("No BH component")
+        self._set_up_complete = True
 
     @classmethod
     def load_from_hdf5(cls, parameter_file):
@@ -205,14 +220,18 @@ class GalaxyIC:
         self._calc_quants["last_update"] = now.strftime(date_format)
         write_calculated_parameters(self._calc_quants, self.parameter_file)
 
-    def generate_galaxy(self, allow_overwrite=False, plot_df=False):
+    def generate_galaxy(self, *transforms, allow_overwrite=False, plot_df=False):
         """
         Generate the initial conditions.
 
         Parameters
         ----------
+        transforms : , optional
+            transformations to apply to the system from merger-ic-generator, e.g. Translations
         allow_overwrite : bool, optional
             allow overwriting of the IC file, by default False
+        plot_df : bool, optional
+            plot the distribution function, by default False
         """
         self._set_up()
         self.pars["general"]["rng"] = self._rng
@@ -230,13 +249,22 @@ class GalaxyIC:
 
         # clean centre
         if self._bh_mass is not None:
-            gal = mg.TransformedSystem(
-                gal,
+            transforms = transforms + (
                 mg.FilterParticlesBoundToCentralMass(
                     central_object_mass=self._bh_mass / MSUN_TO_GADGET,
                     minimum_semi_major_axis=self.pars["general"]["rmin"],
                 ),
             )
+            """gal = mg.TransformedSystem(
+                gal,
+                mg.FilterParticlesBoundToCentralMass(
+                    central_object_mass=self._bh_mass / MSUN_TO_GADGET,
+                    minimum_semi_major_axis=self.pars["general"]["rmin"],
+                ),
+            )"""
+
+        # apply transformations
+        gal = mg.TransformedSystem(gal, *tuple(t for t in transforms if t is not None))
 
         # ensure no particles dropped
         ensure_reasonable_particle_counts(gal, 1e3)
@@ -399,7 +427,7 @@ class GalaxyIC:
             log_stellar_mass,
             np.log10(snap.bh["mass"]),
             **self.marker_kwargs,
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
         )
         ax[1].legend(loc="upper left")
 
@@ -467,6 +495,9 @@ class GalaxyIC:
             bulgesigmaData2 = LiteratureTables.load_veale_2018_data()
         else:
             need_obs_comp = False
+        # `eb` (literature errorbars) only exists when the literature data are
+        # plotted (NameError before when an axis was passed in)
+        eb = None
 
         # density profiles
         radial_bin_edges = dict(
@@ -495,13 +526,15 @@ class GalaxyIC:
         )
         eff_rads = list(eff_rad.values())[0]
         eff_rad = np.nanmedian(eff_rads)
-        vsig2_Re = quantiles_relative_to_median(list(vsig2_Re.values())[0])
         self._calc_quants["kinematics"]["projected_half_mass_radius"] = {
             "unit": "kpc",
             "value": float(eff_rad),
         }
-        # use an unbiased estimator of standard deviation
-        LOS_sigma = [np.sqrt(x) for x in vsig2_Re]
+        # quantiles of sigma itself (sqrt of the sigma^2 quantile offsets is
+        # not the offset in sigma)
+        LOS_sigma = quantiles_relative_to_median(
+            np.sqrt(np.asarray(list(vsig2_Re.values())[0]))
+        )
         self._calc_quants["kinematics"]["LOS_velocity_dispersion"] = {
             "unit": "km/s",
             "value": float(LOS_sigma[0]),
@@ -552,7 +585,7 @@ class GalaxyIC:
         ax["C"].plot(
             hmr,
             stellar_mass,
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
             **self.marker_kwargs,
         )
         ax["C"].legend()
@@ -579,7 +612,7 @@ class GalaxyIC:
         ax["D"].plot(
             stellar_mass,
             idmf,
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
             **self.marker_kwargs,
         )
         ax["D"].legend(loc="upper left")
@@ -620,7 +653,7 @@ class GalaxyIC:
                 LOS_sigma[0],
                 snap.bh["mass"],
                 xerr=LOS_sigma[1],
-                zorder=eb.lines[0].get_zorder() + 0.2,
+                zorder=_zorder_above(eb),
                 **self.marker_kwargs,
             )
             ax["F"].legend()
@@ -678,7 +711,7 @@ class GalaxyIC:
             stellar_mass,
             LOS_sigma[0],
             yerr=LOS_sigma[1],
-            zorder=eb.lines[0].get_zorder() + 0.2,
+            zorder=_zorder_above(eb),
             **self.marker_kwargs,
         )
         ax["H"].set_xscale("log")

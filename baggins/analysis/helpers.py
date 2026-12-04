@@ -1,11 +1,11 @@
 from tqdm import tqdm
 from operator import itemgetter
-from copy import copy
 import h5py
 import pygad
 from baggins.analysis.analyse_snap import basic_snapshot_centring
 from baggins.general.pygad_helper import convert_gadget_time
 from baggins.utils import get_snapshots_in_dir
+from baggins.utils.data_handling import _snap_sort_key
 from baggins.env_config import _cmlogger
 
 __all__ = ["SnapshotIterator", "KetjuMergerInfo"]
@@ -38,6 +38,7 @@ class SnapshotIterator:
             self.centre = centre
         except AssertionError:
             _logger.exception(f"Invalid centering method {centre}", exc_info=True)
+            raise
 
     @property
     def len(self):
@@ -104,6 +105,23 @@ class SnapshotIterator:
             del snap
             pygad.gc_full_collect()
 
+    def make_filename_generator(self):
+        """
+        Make the filename generator.
+
+        Parameters
+        ----------
+
+        Yields
+        ------
+        i : int
+            iterator number
+        snap : str
+            snapshot filename
+        """
+        for i, s in enumerate(self.snapfiles):
+            yield i, s
+
     def get_min_max_times(self):
         """
         Get the minimum and maximum times of a series of snapshots.
@@ -115,31 +133,38 @@ class SnapshotIterator:
         """
         ts = [None, None]
         # ensure snapshots are in order, as this might be changed if limit_to_snaps() has been called with non-consecutive inputs
-        sfiles = copy(self.snapfiles)
-        sfiles.sort()
+        # numeric sort, as for get_snapshots_in_dir() (alphabetical fails for
+        # more than 1000 snapshots)
+        sfiles = sorted(self.snapfiles, key=_snap_sort_key)
         for i, s in enumerate(itemgetter(0, -1)(sfiles)):
             snap = pygad.Snapshot(s, physical=True)
             ts[i] = convert_gadget_time(snap)
+            del snap
         return ts
 
 
 class KetjuMergerInfo:
     def __init__(self, kfile):
-        self.merged = True
+        """
+        Class to store information about mergers stored in a ketju_bhs.hdf5 file.
+
+        Parameters
+        ----------
+        kfile : str
+            ketju_bhs.hdf5 file
+        """
         with h5py.File(kfile, "r") as f:
-            for k in f["/mergers"].dtype.fields.keys():
+            mergers = f["/mergers"]
+            self.merged = mergers.size > 0
+            for k in mergers.dtype.fields.keys():
                 # all fields hold scalars
-                if f["/mergers"][k].size > 0:
-                    v = f["/mergers"][k]
-                else:
-                    v = None
-                setattr(self, k, v)
-            else:
-                self.merged = False
+                setattr(self, k, mergers[k] if self.merged else None)
 
     @property
     def radiated_mass(self):
-        if None in [self.m1, self.m2, self.m_remnant]:
+        # determine the mass lost due to GW emission
+        # "None in [...]" compares element-wise against arrays
+        if any(v is None for v in (self.m1, self.m2, self.m_remnant)):
             return None
         else:
             return (self.m1 + self.m2) - self.m_remnant

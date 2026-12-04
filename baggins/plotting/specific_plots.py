@@ -5,7 +5,6 @@ from matplotlib import colors
 from matplotlib import colormaps
 from matplotlib.ticker import StrMethodFormatter
 from mpl_toolkits.axes_grid1 import make_axes_locatable
-import seaborn as sns
 import copy
 import pygad
 import ketjugw
@@ -345,6 +344,9 @@ def seaborn_jointplot_cbar(
     j : seaborn.JointGrid
         allow access to underlying axis
     """
+    # deferred: seaborn (and the IPython stack it pulls in) is slow to import
+    import seaborn as sns
+
     j = sns.jointplot(**kwargs)
     plt.subplots_adjust(**adjust_kw)
     # get current positions of axes
@@ -638,10 +640,9 @@ def violinplot(d, pos=None, ax=None, showbox=True, lcol=None, boxwidth=5, **kwar
         if showbox:
             pc.set_alpha(1)
         pc.set_zorder(0.5)
+        # all bodies use the colour of the first
         if i == 0:
             fc = pc.get_facecolor()
-        else:
-            fc
         pc.set_facecolor(fc)
     return ax
 

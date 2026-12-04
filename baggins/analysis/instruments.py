@@ -54,6 +54,9 @@ __all__ = [
     "VLT_FORS2_LSS",
     "ERIS_NIX_NFM_LSS",
     "JWST_LSS",
+    "PHOTOMETRIC_INSTRUMENTS",
+    "IFU_INSTRUMENTS",
+    "LSS_INSTRUMENTS",
 ]
 
 _logger = _cmlogger.getChild(__name__)
@@ -136,7 +139,8 @@ class BasicInstrument(ABC):
         """
         self.field_of_view = fov * Unit("arcsec")
         self.sampling = sampling * Unit("arcsec")
-        self.angular_resolution = res * Unit("arcsec")
+        # res defaults to None (None * Unit raised TypeError)
+        self.angular_resolution = None if res is None else res * Unit("arcsec")
         self._ang_scale = None
         self.max_extent = max_extent * Unit("kpc")
         if z is not None:
@@ -1177,7 +1181,11 @@ class IFUInstrument(BasicInstrument):
                 "rng": rng,
             },
         )
-        self.voronoi.make_grid(part_per_bin=int(signal_noise**2))
+        # fix the grid to the instrument field of view, so that Npx pixels
+        # correspond to the instrument pixel width
+        self.voronoi.make_grid(
+            extent=0.5 * self.extent.value, part_per_bin=int(signal_noise**2)
+        )
         kwargs = {}
         if moment is not None:
             kwargs["p"] = moment
@@ -1210,6 +1218,10 @@ class IFUInstrument(BasicInstrument):
         x = snap[mask]["pos"][:, xaxis].view(np.ndarray)
         y = snap[mask]["pos"][:, yaxis].view(np.ndarray)
         weights = snap[mask]["mass"].view(np.ndarray)
+        # VoronoiKinematics centres the maps on the mass-weighted centre of
+        # the particles in the FoV: apply the same shift to the contours
+        x = x - np.sum(weights * x) / np.sum(weights)
+        y = y - np.sum(weights * y) / np.sum(weights)
 
         # bin particles onto a grid instead of feeding raw points to KDE
         x_edges = np.linspace(x.min() - 1, x.max() + 1, self.number_pixels + 1)
@@ -1241,7 +1253,17 @@ class IFUInstrument(BasicInstrument):
 
         kwargs.setdefault("linewidths", 0.5)
         for ax in axes.flat:
+            # the KDE grid is padded beyond the map: keep the axis limits of
+            # the kinematic map (falling back to the current limits)
+            if self.voronoi is not None and self.voronoi.extent is not None:
+                xlim = self.voronoi.extent[:2]
+                ylim = self.voronoi.extent[2:]
+            else:
+                xlim = ax.get_xlim()
+                ylim = ax.get_ylim()
             ax.contour(Xi, Yi, Zi, levels=sorted(levels), colors="k", **kwargs)
+            ax.set_xlim(*xlim)
+            ax.set_ylim(*ylim)
 
 
 class MUSE_NFM(IFUInstrument):
@@ -1590,3 +1612,31 @@ class JWST_LSS(LongSlitInstrument):
             rng=rng,
         )
         self.label = r"$\mathrm{JWST}$"
+
+
+# dicts holding different classes of instruments
+PHOTOMETRIC_INSTRUMENTS = {
+    "EUCLID_VIS": Euclid_VIS,
+    "HSTWFC3": HSTWFC3,
+    "JWST_MIRI": JWST_MIRI,
+    "JWST_NIRCam": JWST_NIRCam,
+    "VLT_FORS2": VLT_FORS2,
+}
+
+IFU_INSTRUMENTS = {
+    "MUSE_NFM": MUSE_NFM,
+    "MUSE_WFM": MUSE_WFM,
+    "HARMONI_SENSITIVE": HARMONI_SENSITIVE,
+    "HARMONI_BALANCED": HARMONI_BALANCED,
+    "HARMONI_SPATIAL": HARMONI_SPATIAL,
+    "ERIS_IFU": ERIS_IFU,
+    "JWST_IFU": JWST_IFU,
+}
+
+LSS_INSTRUMENTS = {
+    "MICADO_WFM_LSS": MICADO_WFM_LSS,
+    "MICADO_NFM_LSS": MICADO_NFM_LSS,
+    "VLT_FORS2_LSS": VLT_FORS2_LSS,
+    "ERIS_NIX_NFM_LSS": ERIS_NIX_NFM_LSS,
+    "JWST_LSS": JWST_LSS,
+}

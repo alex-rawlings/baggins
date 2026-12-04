@@ -23,7 +23,8 @@ def project_orthogonal(vec, proj_vec=None):
     vec : np.ndarray
         vectors to project
     proj_vec : np.ndarray, optional
-        single vector or array of vectors which we project orthogonal to, by default None (projects to x-z plane)
+        single vector or array of vectors which we project orthogonal to, by
+        default None (projects onto the x-z plane, i.e. orthogonal to y)
 
     Returns
     -------
@@ -31,13 +32,13 @@ def project_orthogonal(vec, proj_vec=None):
         orthognal projection
     """
     if proj_vec is None:
-        # set the default to the x-z plane
-        proj_vec = np.array([1.0, 0.0, 1.0])
+        # x-z plane: project out the (unit) y direction
+        proj_vec = np.array([[0.0, 1.0, 0.0]])
     else:
-        if len(proj_vec.shape) == 1:
-            proj_vec = proj_vec[np.newaxis]
-        proj_vec /= radial_separation(proj_vec)[:, np.newaxis]
-    return vec - proj_vec * (np.sum(vec * proj_vec, axis=-1))[:, np.newaxis]
+        # normalise a copy, so the caller's array is not modified
+        proj_vec = np.atleast_2d(np.asarray(proj_vec, dtype=float))
+        proj_vec = proj_vec / radial_separation(proj_vec)[:, np.newaxis]
+    return vec - proj_vec * np.sum(vec * proj_vec, axis=-1, keepdims=True)
 
 
 def set_spherical_basis(R):

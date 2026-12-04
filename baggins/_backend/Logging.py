@@ -14,7 +14,7 @@ class _ANSIColourFormatter(logging.Formatter):
         yellow = "\033[93m"
         red_light = "\033[91m"
         red = "\033[31m"
-        bold = "\033[91m"
+        bold = "\033[1m"
         start_style = {
             "DEBUG": no_style,
             "INFO": no_style,
@@ -131,6 +131,9 @@ def setup_logger(
 
     # base level (capture everything)
     log.setLevel("DEBUG")
+    # avoid duplicate handlers if called more than once for the same name
+    for h in list(log.handlers):
+        log.removeHandler(h)
 
     # console handler
     console_handler = logging.StreamHandler()

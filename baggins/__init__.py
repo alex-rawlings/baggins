@@ -10,18 +10,41 @@ __all__ = [
     "setup_logger",
 ]
 
-import baggins.analysis as analysis
-import baggins.cosmology as cosmology
-import baggins.general as general
-import baggins.initialise as initialise
-import baggins.mathematics as mathematics
-import baggins.literature as literature
-import baggins.plotting as plotting
-import baggins.utils as utils
+import importlib
+
 import baggins._backend
 import baggins.env_config
 
 from baggins._backend import setup_logger
+
+# subpackages are imported lazily (PEP 562) on first attribute access, e.g.
+# `baggins.analysis`, so that `import baggins` does not load every heavy
+# dependency (pygad, synthesizer, cmdstanpy, arviz, ...) up front.
+# `import baggins.analysis` and `from baggins import analysis` work as before.
+_SUBPACKAGES = {
+    "analysis",
+    "cosmology",
+    "general",
+    "initialise",
+    "mathematics",
+    "literature",
+    "plotting",
+    "utils",
+    "visualisation",
+}
+
+
+def __getattr__(name):
+    if name in _SUBPACKAGES:
+        module = importlib.import_module(f"{__name__}.{name}")
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | _SUBPACKAGES)
+
 
 # set up some global environment variables
 HOME = baggins.env_config.home_dir

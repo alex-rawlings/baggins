@@ -84,7 +84,7 @@ class _StanModel(ABC):
             "ls": "",
         }
         self._default_hdi_levels = [0.25, 0.5, 0.8]
-        self.hdi_col_mapper = NormedColours(0.2, 1.1, cmap="PuRd_r")
+        self.hdi_col_mapper = NormedColours(0.2, 1.2, cmap="PuRd_r")
 
         self._loaded_from_file = False
         self._generated_quantities = None
@@ -839,8 +839,9 @@ class _StanModel(ABC):
             self._sample_diagnosis = self._fit.diagnose()
             return self._fit
         else:
-            if sample_kwargs is None:
-                sample_kwargs = {}
+            # copy: callers pass a shared mutable default ({}) that the
+            # setdefault() calls below would otherwise modify
+            sample_kwargs = {} if sample_kwargs is None else dict(sample_kwargs)
             sample_kwargs.setdefault("chains", 4)
             sample_kwargs.setdefault("iter_sampling", 2000)
             sample_kwargs.setdefault("show_progress", True)
@@ -1205,7 +1206,8 @@ class _StanModel(ABC):
         """
         if levels is None:
             levels = copy(self._default_hdi_levels)
-        levels.sort()
+        # sorted copy, so a caller's list is not modified
+        levels = sorted(levels)
         # show divergences on plots where no dimension combination has
         # occurred: combining dimensions changes the length of boolean mask
         # "diverging_mask" in arviz --> index mismatch error
@@ -1219,10 +1221,25 @@ class _StanModel(ABC):
             sample_dims = None
         num_vars = len(var_names)
         visuals = kwargs.pop("visuals", {})
-        for k in ("dist", "scatter"):
-            visuals.setdefault(
-                k, {"color": self.hdi_col_mapper.get_colour(self.hdi_col_mapper.vmin)}
-            )
+        visuals.setdefault("scatter", False)
+        # filled contour bands run from the outermost HDI level to the
+        # innermost, so the colours are ordered by descending level. The
+        # colour map is dark for small levels, so the innermost band is darkest
+        band_cols = [self.hdi_col_mapper.get_colour(lev) for lev in levels[::-1]]
+        contourf_kwargs = visuals.get("contourf", True)
+        if contourf_kwargs is True:
+            contourf_kwargs = {}
+        if contourf_kwargs is not False:
+            contourf_kwargs = dict(contourf_kwargs)
+            contourf_kwargs.setdefault("color", band_cols)
+            contourf_kwargs.setdefault("cmap", None)
+            visuals["contourf"] = contourf_kwargs
+        # marginal KDEs match the innermost (darkest) contour band
+        dist_kwargs = visuals.get("dist", {})
+        if dist_kwargs is not False:
+            dist_kwargs = dict(dist_kwargs)
+            dist_kwargs.setdefault("color", band_cols[-1])
+            visuals["dist"] = dist_kwargs
         visuals["divergence"] = divergences
         kwargs["visuals"] = visuals
         with az.rc_context({"plot.max_subplots": num_vars**2}):
@@ -1234,7 +1251,7 @@ class _StanModel(ABC):
                 triangle="lower",
                 marginal=True,
                 marginal_kind="kde",
-                aes_by_visuals={"dist": "contour"},
+                levels=levels,
                 sample_dims=sample_dims,
             )
             pc = az.plot_pair(**pp_kwargs, **kwargs)
@@ -1356,7 +1373,8 @@ class _StanModel(ABC):
         num_vars = len(var_names)
         if levels is None:
             levels = copy(self._default_hdi_levels)
-        levels.sort()
+        # sorted copy, so a caller's list is not modified
+        levels = sorted(levels)
         fig, ax = plt.subplots(num_vars, 1, sharex="all", figsize=figsize)
         ax[-1].set_xlabel(xlabel)
         # loop through variables
@@ -1646,8 +1664,10 @@ class HierarchicalModel_1D(_StanModel):
         """
         if levels is None:
             levels = self._default_hdi_levels
-        quantiles = [0.5 - lev / 200 for lev in levels]
-        quantiles.extend([0.5 + lev / 200 for lev in levels])
+        # levels are fractions (e.g. 0.8), not percentages: lev/200 collapsed
+        # every interval onto the median
+        quantiles = [0.5 - lev / 2 for lev in levels]
+        quantiles.extend([0.5 + lev / 2 for lev in levels])
         quantiles.sort()
         if ax is None:
             fig, ax = plt.subplots(1, 1, squeeze=False)
@@ -1689,6 +1709,8 @@ class HierarchicalModel_1D(_StanModel):
                     fmt=".",
                     label=("Sims." if i == ncols - 1 else ""),
                 )
+        # callers use the returned axis
+        return ax
 
     def plot_predictive(
         self,
@@ -1839,8 +1861,8 @@ class HierarchicalModel_2D(_StanModel):
         pc : arviz.PlotCollection
             plotting collection
         """
-        kwargs.setdefault("ci_prob", self._default_hdi_levels)
-        kwargs["ci_prob"].sort()
+        # sorted copy, so neither the caller's list nor the defaults change
+        kwargs["ci_prob"] = sorted(kwargs.get("ci_prob", self._default_hdi_levels))
         kwargs.setdefault("stats", {"credible_interval": {"skipna": True}})
         kwargs.setdefault("smooth", False)
         kwargs.setdefault("xlabeller", self._x_labeller)
@@ -2071,7 +2093,8 @@ class FactorModel_2D(_StanModel):
     ):
         if levels is None:
             levels = copy(self._default_hdi_levels)
-        levels.sort()
+        # sorted copy, so a caller's list is not modified
+        levels = sorted(levels)
         if ax is None:
             fig, ax = plt.subplots(self.num_groups, 1, sharex="all", sharey="all")
         else:
@@ -2088,12 +2111,13 @@ class FactorModel_2D(_StanModel):
             _ys = ys[:, mask]
             for lev in levels:
                 _logger.debug(f"Fitting level {lev}")
-                label = f"{lev}% HDI" if i == 0 else ""
+                # levels are fractions, not percentages
+                label = f"{lev*100:.0f}% HDI" if i == 0 else ""
                 # TODO will this indexing work for GQ values in posterior pred?
                 plot_hdi(
                     self.stan_data[xmodel][..., mask],
                     _ys,
-                    hdi_prob=lev / 100,
+                    hdi_prob=lev,
                     ax=ax[i],
                     plot_kwargs={"c": self.hdi_col_mapper.get_colour(lev)},
                     fill_kwargs={

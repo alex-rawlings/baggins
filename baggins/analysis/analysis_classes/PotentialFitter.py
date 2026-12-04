@@ -39,10 +39,15 @@ class PotentialFitter:
         mask : pygad.Mask, optional
             mask to be applied to snapshot, by default None
         """
-        if os.path.isfile(snapfile):
+        if isinstance(snapfile, (list, tuple)):
+            # list of snapshots (os.path.isfile() raised on a list)
+            self.snapfile = self._get_bound_binary_snap(list(snapfile))
+        elif os.path.isfile(snapfile):
             self.snapfile = snapfile
         else:
             self.snapfile = self._get_bound_binary_snap(get_snapshots_in_dir(snapfile))
+        if self.snapfile is None:
+            raise ValueError("No snapshot with a bound SMBH binary found!")
         _logger.info(f"Fitting potential to {self.snapfile}")
         self.oblate = oblate
         self.major_axis = major_axis
@@ -61,8 +66,15 @@ class PotentialFitter:
         # grid the potential from those stars that are in the plane
         # perpendicular to the angular momentum vector of the BH binary
         L = np.cross(np.diff(snap.bh["pos"], axis=0), np.diff(snap.bh["vel"], axis=0))
-        Lhat = L / np.linalg.norm(L)
-        self.stars = snap.stars[abs(np.dot(snap.stars["pos"], Lhat[0])) < 1e-2]
+        Lhat = (L / np.linalg.norm(L))[0]
+        self.stars = snap.stars[abs(np.dot(snap.stars["pos"], Lhat)) < 1e-2]
+        # in-plane basis (e_a, e_b); reduces to (x, z) when L is along +y, which
+        # the previous hard-coded pos[:, [0, 2]] gridding assumed
+        ref = np.array([1.0, 0.0, 0.0]) if abs(Lhat[0]) < 0.9 else np.array([0, 0, 1.0])
+        e_a = ref - np.dot(ref, Lhat) * Lhat
+        e_a /= np.linalg.norm(e_a)
+        e_b = np.cross(e_a, Lhat)
+        self._plane_basis = np.stack((e_a, e_b), axis=-1)
         self.bh_sep = float(bh_sep)
         if self.bh_sep > self.rinfl:
             _logger.warning("BH separation is larger than the binary influence radius!")
@@ -159,6 +171,7 @@ class PotentialFitter:
         return s
 
     def _get_bound_binary_snap(self, sl):
+        # returns None if no snapshot has a bound binary
         for i, sf in enumerate(sl):
             snap = pygad.Snapshot(sf, physical=True)
             bound_ids = find_individual_bound_particles(snap)
@@ -166,6 +179,7 @@ class PotentialFitter:
                 return sf
             snap.delete_blocks()
             pygad.gc_full_collect()
+        return None
 
     def _get_last_snap_with_binary(self, sl):
         """
@@ -259,15 +273,26 @@ class PotentialFitter:
         phi_vals : list
             rotation angle of ellipsoids
         """
-        self._X, self._Y = np.meshgrid(*2 * [np.linspace(-extent, extent, 400)])
-        self._pot = np.array(
-            griddata(self.stars["pos"][:, [0, 2]], self.stars["Epot"], (self.X, self.Y))
-        )
+        grid1d = np.linspace(-extent, extent, 400)
+        self._X, self._Y = np.meshgrid(grid1d, grid1d)
+        # coordinates in the plane perpendicular to L
+        xy = np.asarray(self.stars["pos"]) @ self._plane_basis
+        self._pot = np.array(griddata(xy, self.stars["Epot"], (self.X, self.Y)))
         if levels is None:
-            # take the potential at the BH separation
-            pot_interp = RectBivariateSpline(
-                *2 * [np.linspace(-extent, extent, self._X.shape[0])], self.pot
-            )
+            # take the potential at the BH separation. The spline cannot take
+            # the NaNs griddata returns outside the convex hull, so fill those
+            # with nearest values; transpose as meshgrid uses 'xy' indexing
+            # (pot[i, j] is at x_j, y_i)
+            pot_filled = self.pot.copy()
+            nan_mask = np.isnan(pot_filled)
+            if np.any(nan_mask):
+                pot_filled[nan_mask] = griddata(
+                    xy,
+                    self.stars["Epot"],
+                    (self.X[nan_mask], self.Y[nan_mask]),
+                    method="nearest",
+                )
+            pot_interp = RectBivariateSpline(grid1d, grid1d, pot_filled.T)
             ecc_to_try = np.arange(0, 1, 0.1)
             pot_vals = np.full((len(ecc_to_try), 100), np.nan)
             a = min(self.rinfl, 0.5 * self.bh_sep)
@@ -278,9 +303,11 @@ class PotentialFitter:
                 total=pot_vals.shape[0],
                 desc="Trialling ellipticities",
             ):
-                for j, t in enumerate(np.linspace(0, 2 * np.pi, pot_vals.shape[1])):
-                    rth = a * (1 - ecc**2) / (1 + ecc * np.cos(t))
-                    pot_vals[i, j] = pot_interp(rth * np.cos(t), rth * np.sin(t))
+                t = np.linspace(0, 2 * np.pi, pot_vals.shape[1])
+                # centre-origin ellipse (the focus-origin form was used before,
+                # but the potential is centred on the BH centre of mass)
+                rth = a * np.sqrt(1 - ecc**2) / np.sqrt(1 - (ecc * np.cos(t)) ** 2)
+                pot_vals[i, :] = pot_interp.ev(rth * np.cos(t), rth * np.sin(t))
             best_e_idx = np.argmin(iqr(pot_vals, axis=1))
             _logger.debug(
                 f"Ellipse with e={ecc_to_try[best_e_idx]} has minimum potential IQR"
@@ -340,7 +367,7 @@ class PotentialFitter:
             snap.stars, extent=pygad.UnitScalar(self.a_hard, units=snap["r"].units)
         )
 
-    def plot(self, ax=None, tpkwargs={}, apkwargs={}):
+    def plot(self, ax=None, tpkwargs=None, apkwargs=None):
         """
         Plot the true and analytical potentials.
 
@@ -349,9 +376,9 @@ class PotentialFitter:
         ax : matplotlib.axes.Axes, optional
             plotting axes, by default None
         tpkwargs : dict, optional
-            true potential kwargs, by default {}
+            true potential kwargs, by default None
         apkwargs : dict, optional
-            analytical potential kwargs, by default {}
+            analytical potential kwargs, by default None
 
         Returns
         -------
@@ -360,6 +387,10 @@ class PotentialFitter:
         """
         if ax is None:
             fig, ax = plt.subplots()
+        # copies: the defaults were shared dicts whose "levels" got replaced by
+        # the first call's arrays
+        tpkwargs = {} if tpkwargs is None else dict(tpkwargs)
+        apkwargs = {} if apkwargs is None else dict(apkwargs)
         self._set_default_contour_kwargs(tpkwargs, apkwargs)
         Xr, Yr = self._rotate(self.X, self.Y, -self.ellipse_angle)
         if callable(tpkwargs["levels"]):
@@ -382,9 +413,13 @@ class PotentialFitter:
         ax.legend()
         handles, labels = ax.get_legend_handles_labels()
         for cp, lab in zip((cpr, cpa), ("True", "Analytic")):
-            _cpc = cp.collections[0]
+            # ContourSet.collections was removed in matplotlib 3.10
+            _cpc = cp.collections[0] if not hasattr(cp, "get_paths") else cp
             proxyline = Line2D(
-                [0], [0], c=_cpc.get_edgecolor(), lw=_cpc.get_linewidth()
+                [0],
+                [0],
+                c=np.atleast_2d(_cpc.get_edgecolor())[0],
+                lw=np.atleast_1d(_cpc.get_linewidth())[0],
             )
             handles.append(proxyline)
             labels.append(lab)

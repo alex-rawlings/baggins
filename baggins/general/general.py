@@ -4,7 +4,6 @@ import scipy.optimize
 import scipy.special
 from time import time
 from baggins.env_config import _cmlogger
-from baggins.cosmology import luminosity_distance, angular_diameter_distance
 
 __all__ = [
     "BasicQuantityConverter",
@@ -50,15 +49,19 @@ class BasicQuantityConverter:
             mass-light ratio, by default 4.
         """
         if z is not None:
+            # deferred: astropy.cosmology is slow to import
+            from baggins.cosmology.cosmology import (
+                luminosity_distance,
+                angular_diameter_distance,
+            )
+
             _logger.debug("Redshift given, 'dist' and 'dist_mod' will be ignored")
-            if isinstance(z, (float, int)):
-                z = np.array([z])
+            # float array, so integer redshifts can hold distances (astropy is
+            # vectorised, so no loop needed)
+            z = np.atleast_1d(np.asarray(z, dtype=float))
             self.z = z
-            self.dist = np.full_like(z, np.nan)
-            self.dist_ang = np.full_like(z, np.nan)
-            for i, zz in enumerate(z):
-                self.dist[i] = luminosity_distance(zz, "pc").value
-                self.dist_ang[i] = angular_diameter_distance(zz, "pc").value
+            self.dist = np.asarray(luminosity_distance(z, "pc").value)
+            self.dist_ang = np.asarray(angular_diameter_distance(z, "pc").value)
             self._convert_pc_to_modulus()
         elif dist is not None:
             _logger.debug("Distance given, 'z' and 'dist_mod' will be ignored")
@@ -68,7 +71,7 @@ class BasicQuantityConverter:
             self._convert_pc_to_modulus()
         else:
             _logger.debug("Distance modulus given, 'z' and 'dist' will be ignored")
-            self.z = np.zeros_like(dist)
+            self.z = np.zeros_like(dist_mod, dtype=float)
             self.dist_mod = dist_mod
             self._convert_modulus_to_pc()
             self.dist_ang = self.dist
@@ -127,8 +130,10 @@ def sersic_b_param(n):
     : float
         sersic b parameter
     """
+    # b ~ 2n - 1/3, so bracket with (0, 2n+1] (the old fixed [0.6, 19.9]
+    # bracket failed for n >~ 10 and n <~ 0.5)
     return scipy.optimize.toms748(
-        lambda t: 2 * scipy.special.gammainc(2 * n, t) - 1, 0.6, 19.9
+        lambda t: 2 * scipy.special.gammainc(2 * n, t) - 1, 1e-12, 2 * n + 1
     )
 
 
@@ -242,7 +247,7 @@ def represent_numeric_in_scientific(v, mantissa_fmt=".1f"):
             "Mantissa format must be of floating point type! Using default value '.1f'"
         )
         mantissa_fmt = ".1f"
-    exponent = int(np.floor(np.log10(v)))
+    exponent = int(np.floor(np.log10(np.abs(v))))
     return f"${v/10**exponent:{mantissa_fmt}}\\times 10^{exponent}$"
 
 
@@ -324,4 +329,4 @@ def common_string_subgroups(strings, sep="_"):
     # preserve the order from the first string
     ordered_common = [tok for tok in token_lists[0] if tok in common]
     # join back into a single string
-    return "_".join(ordered_common)
+    return sep.join(ordered_common)

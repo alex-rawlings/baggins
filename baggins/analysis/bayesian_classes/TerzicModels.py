@@ -5,7 +5,7 @@ from arviz_base.labels import MapLabeller
 import pygad
 from baggins.env_config import _cmlogger, baggins_dir
 from baggins.analysis.bayesian_classes.StanModel import HierarchicalModel_2D
-from baggins.analysis import basic_snapshot_centring
+from baggins.analysis.analyse_snap import basic_snapshot_centring
 from baggins.general import get_snapshot_number
 from baggins.mathematics import equal_count_bins, get_histogram_bin_centres
 from baggins.plotting import savefig, plot_hdi, get_all_axes_from_plot_collection
