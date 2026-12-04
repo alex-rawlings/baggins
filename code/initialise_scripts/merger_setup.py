@@ -63,9 +63,7 @@ else:
                     args.paramfile, suffix=f"_{s1}{s2}", exist_ok=False
                 )
             except AssertionError:
-                SL.warning(
-                    f"Merger realisation {s1}-{s2} already exists, skipping..."
-                )
+                SL.warning(f"Merger realisation {s1}-{s2} already exists, skipping...")
                 continue
             with open(new_filename, "r+") as f:
                 contents = f.read()
