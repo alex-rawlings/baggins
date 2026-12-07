@@ -28,6 +28,7 @@ from baggins.analysis.obs_helper import (
 )
 from baggins.analysis.voronoi import VoronoiKinematics
 from baggins.env_config import _cmlogger
+from baggins.utils.os_operations import get_cpu_count
 from baggins.cosmology import angular_scale
 from baggins.mathematics import (
     get_histogram_bin_centres,
@@ -70,7 +71,7 @@ _MAX_SPECTRA_THREADS = 8
 def _resolve_nthreads():
     """Number of threads to use for spectra generation, capped at
     `_MAX_SPECTRA_THREADS`."""
-    return min(os.cpu_count() or 1, _MAX_SPECTRA_THREADS)
+    return min(get_cpu_count(), _MAX_SPECTRA_THREADS)
 
 
 # If fewer than this fraction of particles have a unique age, deduplicating

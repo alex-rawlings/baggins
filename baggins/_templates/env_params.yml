@@ -5,6 +5,7 @@ date_format: '%Y-%m-%d %H:%M:%S'
 disable_plot_style: false
 figure_dir: figures
 figure_ext: .png
+max_threads: 8
 logging:
   console_level: INFO
   file: logs/baggins.log

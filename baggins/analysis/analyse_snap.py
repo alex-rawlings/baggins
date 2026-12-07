@@ -6,7 +6,6 @@ import scipy.interpolate
 import scipy.spatial.transform
 import scipy.stats
 import pygad
-import dask
 import baggins.analysis.masks as masks
 from baggins.mathematics import (
     radial_separation,
@@ -995,8 +994,7 @@ def projected_quantities(
 
     def _helper_func(s, proj, re, c):
         """
-        Helper function to pass to parallel methods for projected quantity
-        calculation
+        Helper function for projected quantity calculation (one projection)
 
         Parameters
         ----------
@@ -1084,13 +1082,13 @@ def projected_quantities(
             pygad.Rotation(rel.as_matrix()).apply(subsnap_dict[bhid], total=True)
             current = rotations[o]
             centre = current.apply(np.asarray(centre0))
-            # the three projections in parallel
-            results = dask.compute(
-                *[
-                    dask.delayed(_helper_func)(subsnap_dict[bhid], i, r_edges, centre)
-                    for i in range(3)
-                ]
-            )
+            # the three projections are computed sequentially: pygad's C
+            # routines are already OpenMP-parallel, so running projections
+            # concurrently would nest thread pools (and share the snapshot's
+            # derived-block cache between threads)
+            results = [
+                _helper_func(subsnap_dict[bhid], i, r_edges, centre) for i in range(3)
+            ]
             for i, r in enumerate(results):
                 idx_0 = 3 * o + i
                 eff_rad[bhid][idx_0] = r[0]

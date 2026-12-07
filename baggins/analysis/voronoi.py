@@ -15,6 +15,7 @@ from matplotlib import colormaps
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from voronoi_binning import voronoi_binned_image
 from baggins.env_config import _cmlogger
+from baggins.utils.os_operations import get_cpu_count, limit_threads
 from baggins.mathematics import get_histogram_bin_centres
 import baggins.plotting.custom_cmaps  # noqa: F401 (registers the voronoi colormaps)
 from pygad import UnitArr
@@ -420,8 +421,11 @@ class VoronoiKinematics:
             fits[idx] = self.fit_gauss_hermite_distribution(
                 self.vz[order[starts[idx] : ends[idx]]]
             )
-        with TqdmCallback(desc="Fitting voronoi bins"):
-            fits = dask.compute(*fits)
+        # cap the dask workers to the allocated CPUs, and keep each worker's
+        # BLAS/OpenMP pool single-threaded to avoid nested oversubscription
+        n_workers = get_cpu_count()
+        with limit_threads(n_workers), TqdmCallback(desc="Fitting voronoi bins"):
+            fits = dask.compute(*fits, scheduler="threads", num_workers=n_workers)
         bin_stats = np.array(fits)
         img_stats = bin_stats[self._grid["pixel_vor_bin_num"]]
 
