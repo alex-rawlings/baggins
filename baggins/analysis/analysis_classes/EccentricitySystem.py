@@ -10,6 +10,7 @@ from scipy.integrate import solve_ivp
 from scipy.special import erf
 import pickle
 from baggins.env_config import _cmlogger
+from baggins.utils.os_operations import get_cpu_count, single_thread_initialiser
 
 __all__ = ["EccentricitySystem", "EccentricitySystemScanner"]
 
@@ -481,7 +482,12 @@ class EccentricitySystem:
         n_tot = np.prod(Bs.shape)
         efin = [None] * n_tot
         deflection_angle = [None] * n_tot
-        with ProcessPoolExecutor() as executor:
+        # limit the number of worker processes to the allocated CPUs, and
+        # each worker to a single BLAS/OpenMP thread, so that the total
+        # number of threads does not scale as (number of cores)^2
+        with ProcessPoolExecutor(
+            max_workers=get_cpu_count(), initializer=single_thread_initialiser
+        ) as executor:
             futures = {
                 executor.submit(self.integrate, x): i
                 for i, x in enumerate(

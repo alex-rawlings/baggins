@@ -19,7 +19,7 @@ parser.add_argument(
     "--orientate",
     help="orientate the galaxy",
     dest="orientate",
-    choices=["red I", "L"],
+    choices=["RI", "L"],
     default=None,
 )
 parser.add_argument(
@@ -57,12 +57,16 @@ snap = pygad.Snapshot(args.snap, physical=True)
 
 SL.debug(f"Available families for this snapshot: {snap.families()}")
 
+orientate = args.orientate
+if orientate == "RI":
+    orientate = "red I"
+
 extent = dict(
     stars={"xz": args.starextent, "xy": args.starextent},
     dm={"xz": args.haloextent, "xy": args.haloextent},
 )
 fig, ax = bgs.plotting.plot_galaxies_with_pygad(
-    snap, extent=extent, orientate=args.orientate, overplot_bhs=True
+    snap, extent=extent, orientate=orientate, overplot_bhs=True
 )
 now = datetime.now().strftime(bgs.PARAMS["date_format"])
 os.makedirs(os.path.join(bgs.FIGDIR, "snapshot_view"), exist_ok=True)

@@ -16,7 +16,7 @@ from baggins.analysis.analyse_ketju import determine_merger_timescale
 from baggins.env_config import _cmlogger, date_format
 from baggins.general import units
 from baggins.plotting import savefig
-from baggins.utils import get_files_in_dir
+from baggins.utils import get_files_in_dir, get_cpu_count, limit_threads
 
 
 __all__ = ["_QuinlanModelBase", "QuinlanModelSimple", "QuinlanModelHierarchy"]
@@ -345,7 +345,11 @@ class _QuinlanModelBase(HierarchicalModel_2D):
             d["tf"] *= units.Myr
             d["HGp_s"] *= 1e-9  # convert [Myr kpc]^-1 -> [yr pc]^-1
             results.append(dask.delayed(determine_merger_timescale)(**d))
-        results = dask.compute(*results)
+        # cap the dask workers to the allocated CPUs, and keep each worker's
+        # BLAS/OpenMP pool single-threaded to avoid nested oversubscription
+        n_workers = get_cpu_count()
+        with limit_threads(n_workers):
+            results = dask.compute(*results, scheduler="threads", num_workers=n_workers)
         self.merger_time = np.array(results)
         end_time = datetime.now()
         _logger.info(

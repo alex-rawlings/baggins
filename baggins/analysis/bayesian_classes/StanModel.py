@@ -14,7 +14,7 @@ import arviz as az
 import yaml
 from baggins.plotting import savefig, NormedColours, plot_hdi
 from baggins.env_config import figure_dir, TMPDIRs, _cmlogger, fig_ext
-from baggins.utils import get_mod_time, get_files_in_dir
+from baggins.utils import get_mod_time, get_files_in_dir, get_cpu_count
 
 __all__ = [
     "_StanModel",
@@ -819,7 +819,10 @@ class _StanModel(ABC):
         prior : bool, optional
             run sampler for prior model, by default False
         sample_kwargs : dict, optional
-            kwargs to be passed to CmdStanModel.sample(), by default None
+            kwargs to be passed to CmdStanModel.sample(), by default None.
+            If 'threads_per_chain' is not given (posterior sampling), it
+            defaults to the available CPUs divided between the chains,
+            capped at 4
         diagnose : bool, optional
             diagnose the fit (should always be done), by default True
         pathfinder : bool, optional
@@ -847,7 +850,12 @@ class _StanModel(ABC):
             sample_kwargs.setdefault("show_progress", True)
             sample_kwargs.setdefault("max_treedepth", 12)
             if not prior:
-                sample_kwargs.setdefault("threads_per_chain", 4)
+                # share the allocated CPUs between the chains (at most 4
+                # threads per chain)
+                sample_kwargs.setdefault(
+                    "threads_per_chain",
+                    min(4, max(1, get_cpu_count() // sample_kwargs["chains"])),
+                )
             else:
                 # protect against inability to parallelise, for prior model
                 # this shouldn't be so expensive anyway
