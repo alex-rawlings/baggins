@@ -23,3 +23,4 @@ from baggins.analysis.bayesian_classes.ModifiedNFW import (  # noqa
     ModifiedNFWSpikeModelSimple,
 )
 from baggins.analysis.bayesian_classes.GaussianProcesses import GeneralGP  # noqa
+from baggins.analysis.bayesian_classes.Anova import AnovaModel  # noqa
