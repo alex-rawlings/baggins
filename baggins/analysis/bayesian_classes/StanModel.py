@@ -1360,7 +1360,13 @@ class _StanModel(ABC):
         plt.close(fig)
 
     def group_parameter_plot(
-        self, var_names, figsize=None, levels=None, xlabel="Factor", ylabels=None
+        self,
+        var_names,
+        figsize=None,
+        levels=None,
+        xlabel="Factor",
+        ylabels=None,
+        xticklabels=None,
     ):
         """
         Plot group parameter variation as a sequence of shaded regions.
@@ -1377,6 +1383,9 @@ class _StanModel(ABC):
             x axis label, by default "Factor"
         ylabels : list, optional
             y axis labels, by default None
+        xticklabels : list, optional
+            label of each group on the x axis, by default None (integer group
+            indices)
         """
         num_vars = len(var_names)
         if levels is None:
@@ -1390,17 +1399,17 @@ class _StanModel(ABC):
             # loop through HDI levels
             for j, level in enumerate(levels):
                 p = []
-                hdi = az.hdi(
-                    self._inference_data[self._active_group()].get(v),
-                    hdi_prob=level,
-                    skipna=True,
-                )
-                try:
-                    lower = hdi[0]
-                    upper = hdi[1]
-                except KeyError:
-                    lower = hdi[v][:, 0]
-                    upper = hdi[v][:, 1]
+                da = self._inference_data[self._active_group()].get(v)
+                hdi = az.hdi(da, prob=level, skipna=True)
+                if isinstance(hdi, xr.Dataset):
+                    hdi = hdi[v]
+                # select the HDI bounds by dimension name: positional indexing
+                # would select along the group dimension instead. The name of
+                # the bound dimension depends on the arviz version, but it is
+                # the only dimension not in the input
+                (bound_dim,) = [d for d in hdi.dims if d not in da.dims]
+                lower = np.atleast_1d(hdi.isel({bound_dim: 0}).to_numpy())
+                upper = np.atleast_1d(hdi.isel({bound_dim: 1}).to_numpy())
                 # loop through each group
                 for k, (ll, uu) in enumerate(zip(lower, upper)):
                     r = patches.Rectangle((k - 0.5, ll), 1, uu - ll)
@@ -1415,18 +1424,44 @@ class _StanModel(ABC):
                 ax[i].axvline(j + 0.5, c="k", alpha=0.4, lw=0.5)
             if ylabels is not None:
                 ax[i].set_ylabel(ylabels[i])
-        ax[-1].xaxis.set_major_locator(ticker.MaxNLocator(integer=True))
+        if xticklabels is None:
+            ax[-1].xaxis.set_major_locator(ticker.MaxNLocator(integer=True))
+        else:
+            ax[-1].set_xticks(np.arange(len(xticklabels)))
+            ax[-1].set_xticklabels(xticklabels)
         ax[-1].set_xlim(-0.5, len(lower) - 0.5)
         for i, axi in enumerate(ax):
             if i == num_vars - 1:
                 break
             axi.tick_params(axis="x", which="both", bottom=False)
-        plt.colorbar(self.hdi_col_mapper.sm, label="HDI", location="top", ax=ax[0])
+        self.add_hdi_colorbar(location="top", ax=ax[0])
         savefig(
             next(self.gen_hiergroup_plot_name),
             fig=fig,
         )
         plt.close(fig)
+
+    def add_hdi_colorbar(self, **kwargs):
+        """
+        Add a colour bar for the HDI levels. The colour bar does not extend
+        beyond an HDI of 1, even though the colour mapping does (so that the
+        HDI = 1 colour is not too faint).
+
+        Parameters
+        ----------
+        **kwargs :
+            passed to matplotlib.pyplot.colorbar()
+
+        Returns
+        -------
+        : matplotlib.colorbar.Colorbar
+            colour bar
+        """
+        kwargs.setdefault("label", "HDI")
+        kwargs.setdefault("boundaries", np.linspace(self.hdi_col_mapper.vmin, 1.0, 257))
+        # boundaries would otherwise give tick labels at awkward values
+        kwargs.setdefault("ticks", ticker.MaxNLocator(nbins=5))
+        return plt.colorbar(self.hdi_col_mapper.sm, **kwargs)
 
     def plot_generated_quantity_dist(self, var_names, **kwargs):
         """

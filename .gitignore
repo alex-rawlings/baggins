@@ -186,6 +186,8 @@ code/analysis_scripts/core_kick_relation/*
 code/misc/recoil-explore/stan/*
 !code/misc/recoil-explore/stan/*.stan
 
+baggins/stan/anova/*
+!baggins/stan/anova/*.stan
 baggins/stan/core-sersic/*
 !baggins/stan/core-sersic/*.stan
 baggins/stan/gaussian-process/*
